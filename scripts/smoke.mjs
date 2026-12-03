@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 const baseUrl = new URL(process.env.FOUNDRY_URL ?? 'http://127.0.0.1:8787')
 const live = process.argv.includes('--live')
-const prompt = '做一个北斗报时亭：每按一次击鼓，三次后点亮屋顶，第四次恢复初始。'
+const prompt = process.env.FOUNDRY_PROMPT ?? '做一个北斗报时亭：每按一次击鼓，三次后点亮屋顶，第四次恢复初始。'
 let ownerCookie = ''
 
 async function request(path, { body, owner = true } = {}) {

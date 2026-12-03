@@ -300,6 +300,32 @@ describe('World Foundry Engine - Built-in Exhibits', () => {
 })
 
 describe('World Foundry Engine - Validation & Security Allowlist', () => {
+  it('normalizes numeric literals and button id aliases without adding new actions', () => {
+    const candidate = structuredClone(fireflyPostSpec)
+    const button = candidate.controls.find(control => control.primary && control.kind === 'button')
+    if (!button || button.kind !== 'button') throw new Error('Expected delivery button')
+    for (const node of candidate.nodes) {
+      if (node.actionId === button.actionId) node.actionId = button.id
+    }
+    for (const rule of candidate.rules) {
+      if (rule.on === button.actionId) {
+        rule.on = button.id
+        rule.effects = rule.effects.map(effect => effect.op === 'add'
+          ? {
+              op: 'setExpr',
+              target: effect.target,
+              expr: { op: 'add', args: [{ op: 'var', ref: effect.target }, effect.amount] },
+            } as unknown as typeof effect
+          : effect)
+      }
+    }
+    const result = verifyWorld(candidate)
+    expect(result.checks.filter(check => !check.passed)).toEqual([])
+    expect(result.spec?.controls.find(control => control.primary)).toMatchObject({
+      actionId: button.id,
+    })
+  })
+
   it('rejects external URLs, script tags, invalid primitives, and out-of-range states', () => {
     const mutated = structuredClone(fireflyPostSpec) as unknown as Record<string, unknown>
     mutated.title = '<script>alert(1)</script>'

@@ -229,8 +229,10 @@ function validateExpr(
     issues.push({ path, message: `表达式节点数超过上限 ${ENGINE_LIMITS.maxExprNodes}` })
     return undefined
   }
+  // Numeric shorthand normalizes to the existing bounded literal operation.
+  if (typeof raw === 'number') raw = { op: 'const', value: raw }
   if (!isRecord(raw) || typeof raw.op !== 'string') {
-    issues.push({ path, message: '表达式必须是包含 op 的对象' })
+    issues.push({ path, message: '表达式必须是数值或包含 op 的对象' })
     return undefined
   }
   const op = raw.op
@@ -1073,7 +1075,12 @@ export function validateWorldSpec(input: unknown): ValidationResult<WorldSpec> {
           ...(typeof c.shortcutHint === 'string' ? { shortcutHint: c.shortcutHint } : {}),
         })
       } else if (c.kind === 'button') {
-        if (typeof c.actionId !== 'string' || !ruleActions.has(c.actionId)) {
+        // Model output sometimes uses the control's own id as its event name.
+        // Accept it only when that exact event already has a valid rule.
+        const actionId = typeof c.actionId === 'string' && ruleActions.has(c.actionId)
+          ? c.actionId
+          : ruleActions.has(c.id) ? c.id : undefined
+        if (!actionId) {
           issues.push({
             path: `${cp}.actionId`,
             message: `button.actionId "${String(c.actionId)}" 未对应任何事件规则`,
@@ -1085,7 +1092,7 @@ export function validateWorldSpec(input: unknown): ValidationResult<WorldSpec> {
           kind: 'button',
           label: c.label,
           ...(primary ? { primary: true } : {}),
-          actionId: c.actionId,
+          actionId,
           ...(typeof c.shortcutHint === 'string' ? { shortcutHint: c.shortcutHint } : {}),
         })
       } else if (c.kind === 'toggle') {

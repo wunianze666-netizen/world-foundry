@@ -186,11 +186,11 @@ const BUILD_SCHEMA_GUIDE = `你是 World Foundry 的声明式微缩世界构建�
 5. derived (可选 0..${ENGINE_LIMITS.maxDerived}): 仅引用 states 或更早的 derived。允许的 expr.op: const, var, add(args:2..6), sub(left,right), mul(args:2..6), div(left,right,fallback?), mod(left,right), clamp(value,min,max), lerp(t,from,to), norm(value,min,max), abs(value), round(value,decimals?), wave(value,period,amplitude?,phase?), if(when,then,else)。
 6. controls: 1..${ENGINE_LIMITS.maxControls} 项，且必须有且仅有 1 项 "primary": true：
    - slider: { id, kind: "slider", label, primary?, stateId, minLabel?, maxLabel?, shortcutHint? }
-   - button: { id, kind: "button", label, primary?, actionId, shortcutHint? }（actionId 必须有对应 rule.on）
+   - button: { id, kind: "button", label, primary?, actionId, shortcutHint? }。按钮的 id 用于探针 controlId，actionId 用于规则 on。建议统一取同一个字符串，例如按钮 id/actionId 和 rule.on 都用 "press"。rule.id 则独立命名。
    - toggle: { id, kind: "toggle", label, primary?, stateId, onLabel?, offLabel? }
 7. rules: 0..${ENGINE_LIMITS.maxRules} 项，每项 { id, on, when?, effects: 1..8, stop? }。
    - condition.op: eq, neq, gt, gte, lt, lte, between(ref,min,max), and(args), or(args), not(arg)。
-   - effect.op: set(target,value), setExpr(target,expr), add(target,amount,wrap?), toggle(target), reset(target?)。
+   - effect.op: set(target,value), setExpr(target,expr), add(target,amount,wrap?), toggle(target), reset(target?)。每次点击只需递增计数时，用 {"op":"add","target":"count","amount":1}。若另有视觉开关，从计数派生显示或用绑定条件；只修改 states 中声明的可变变量。
    - 若做按钮阈值循环（如第4次归零），将阈值重置规则放前面并设 "stop": true，递增规则放后面。
 8. narratives: 1..12 项 { id, when?, title, detail, tone?: "calm"|"active"|"highlight"|"warn" }，最后一条必须无 when 作为兜底，且交互过程中至少触发 2 条不同叙事。
 9. metrics (可选 1..4 项): { id, label, ref, unit?, maxDisplay? }。
@@ -200,7 +200,7 @@ const BUILD_SCHEMA_GUIDE = `你是 World Foundry 的声明式微缩世界构建�
    - 节点必须有唯一 id，例如 {"id":"lamp","kind":"circle","cx":320,"cy":160,"r":18,"fill":"#F2B65C","bind":{"visibleWhen":{"op":"gte","ref":"deliveries","value":1}}}。
    - 简单数值条件的字段为 op/ref/value，例如 {"op":"gte","ref":"deliveries","value":1}。表达式变量为 {"op":"var","ref":"deliveries"}。
    - glow 仅允许: ${ALLOWED_GLOWS.join(', ')}；motion 仅允许: ${ALLOWED_MOTIONS.join(', ')}。
-   - 至少 3 个节点包含 bind（visibleWhen / opacity / translateX / translateY / rotate+rotateOrigin / scale+scaleOrigin / fillWhen）且在交互时切实发生变化！
+   - 至少 3 个不同的可见图元分别绑定主控件状态。例如滑块同时改变云的位置、窗灯透明度和星环旋转；不要只改变文字或单个灯。至少 3 个节点包含 bind（visibleWhen / opacity / translateX / translateY / rotate+rotateOrigin / scale+scaleOrigin / fillWhen）且在交互时切实发生变化！
 11. probes (建议 2..4 项): { id, label, steps: [{type:"slider",controlId,value}|{type:"button",controlId}|{type:"toggle",controlId,value}], expect: Condition }，用于服务端确定性轨迹断言。`
 
 export async function runPlanCall(
