@@ -4,12 +4,21 @@ import {
   ALLOWED_ATMOSPHERES,
   ALLOWED_GLOWS,
   ALLOWED_MOTIONS,
-  ALLOWED_NODE_KINDS,
-  ENGINE_LIMITS,
-  WORLD_SPEC_VERSION,
+  ALLOWED_TONES,
   type WorldPlan,
 } from '../src/engine/schema'
-import { validateWorldPlan } from '../src/engine/validate'
+import { validateWorldPlan, type ValidationIssue } from '../src/engine/validate'
+import {
+  ALLOWED_RECIPE_CONTROL_KINDS,
+  ALLOWED_RECIPE_EFFECTS,
+  ALLOWED_RECIPE_SHAPES,
+  compileRecipeToWorldSpec,
+  isLegacyWorldSpecCandidate,
+  RECIPE_LIMITS,
+  RECIPE_SCHEMA,
+  RECIPE_STAGE_HEIGHT,
+  RECIPE_STAGE_WIDTH,
+} from './recipe'
 import type { Env } from './types'
 
 export const DEFAULT_AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
@@ -39,7 +48,9 @@ export class ModelCallError extends Error {
   }
 }
 
-function extractJsonPayload(rawOutput: unknown): { ok: true; value: unknown } | { ok: false; rawText: string; reason: string } {
+function extractJsonPayload(
+  rawOutput: unknown,
+): { ok: true; value: unknown } | { ok: false; rawText: string; reason: string } {
   if (rawOutput === null || rawOutput === undefined) {
     return { ok: false, rawText: '', reason: '模型返回空响应' }
   }
@@ -62,7 +73,7 @@ function extractJsonPayload(rawOutput: unknown): { ok: true; value: unknown } | 
     return { ok: false, rawText: trimmed.slice(0, 500), reason: '模型响应长度为空或超出上限' }
   }
 
-  // Strip optional markdown code fences if emitted despite json_object mode
+  // Strip optional markdown code fences if emitted despite json_schema mode
   const unfenced = trimmed
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -117,7 +128,10 @@ async function runLlamaJson(
       return await Promise.race([
         inference,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new ModelCallError('模型响应超时，请稍后重试。')), MODEL_TIMEOUT_MS)
+          timer = setTimeout(
+            () => reject(new ModelCallError('模型响应超时，请稍后重试。')),
+            MODEL_TIMEOUT_MS,
+          )
         }),
       ])
     } finally {
@@ -139,7 +153,7 @@ const planProperties = {
   atmosphere: { type: 'string', enum: ALLOWED_ATMOSPHERES },
   palette: {
     type: 'object',
-    properties: Object.fromEntries(paletteKeys.map(key => [key, stringSchema])),
+    properties: Object.fromEntries(paletteKeys.map((key) => [key, stringSchema])),
     required: paletteKeys,
   },
   primaryMechanic: stringSchema,
@@ -169,39 +183,101 @@ JSON 结构必须严格满足：
     "ink": "#RRGGBB",
     "panel": "#RRGGBB"
   },
-  "primaryMechanic": "清晰说明主控件（滑块算术或按钮阈值循环）如何改变世界状态与视觉",
+  "primaryMechanic": "清晰说明主控件（滑块连续调节、按钮计数阈值循环或开关切换）如何改变世界状态与视觉",
   "controlsPlan": ["主控件设计...", "可选次控件..."],
   "visualLayers": ["背景层...", "随状态变化的互动主体层...", "随阈值显露或点亮的细节层..."],
   "verificationGoals": ["动作轨迹验证目标1...", "动作轨迹验证目标2..."]
 }
 禁止任何外部链接、脚本或 HTML 代码。`
 
-const BUILD_SCHEMA_GUIDE = `你是 World Foundry 的声明式微缩世界构建器。
-你必须严格输出单个 WorldSpec v${WORLD_SPEC_VERSION} JSON 对象，禁止输出任何 JS/HTML/CSS 代码或外部 URL。
-核心硬性约束：
-1. version: ${WORLD_SPEC_VERSION}；id: 小写字母/数字/短横线 slug；title (1..48字)；summary (1..160字)；atmosphere 属于 [${ALLOWED_ATMOSPHERES.join(', ')}]。
-2. palette: 7个十六进制色值 skyTop, skyBottom, surface, accent, accentSoft, ink, panel。
-3. stage: { "width": 640, "height": 390, "caption": "操作提示" }。
-4. states: 1..${ENGINE_LIMITS.maxStates} 项，每项为 { id, label, type: "number", min, max, step, initial, unit? } 或 { id, label, type: "boolean", initial }。initial 必须在 [min, max] 内且 min < max, step > 0。
-5. derived (可选 0..${ENGINE_LIMITS.maxDerived}): 仅引用 states 或更早的 derived。允许的 expr.op: const, var, add(args:2..6), sub(left,right), mul(args:2..6), div(left,right,fallback?), mod(left,right), clamp(value,min,max), lerp(t,from,to), norm(value,min,max), abs(value), round(value,decimals?), wave(value,period,amplitude?,phase?), if(when,then,else)。
-6. controls: 1..${ENGINE_LIMITS.maxControls} 项，且必须有且仅有 1 项 "primary": true：
-   - slider: { id, kind: "slider", label, primary?, stateId, minLabel?, maxLabel?, shortcutHint? }
-   - button: { id, kind: "button", label, primary?, actionId, shortcutHint? }。按钮的 id 用于探针 controlId，actionId 用于规则 on。建议统一取同一个字符串，例如按钮 id/actionId 和 rule.on 都用 "press"。rule.id 则独立命名。
-   - toggle: { id, kind: "toggle", label, primary?, stateId, onLabel?, offLabel? }
-7. rules: 0..${ENGINE_LIMITS.maxRules} 项，每项 { id, on, when?, effects: 1..8, stop? }。
-   - condition.op: eq, neq, gt, gte, lt, lte, between(ref,min,max), and(args), or(args), not(arg)。
-   - effect.op: set(target,value), setExpr(target,expr), add(target,amount,wrap?), toggle(target), reset(target?)。每次点击只需递增计数时，用 {"op":"add","target":"count","amount":1}。若另有视觉开关，从计数派生显示或用绑定条件；只修改 states 中声明的可变变量。
-   - 若做按钮阈值循环（如第4次归零），将阈值重置规则放前面并设 "stop": true，递增规则放后面。
-8. narratives: 1..12 项 { id, when?, title, detail, tone?: "calm"|"active"|"highlight"|"warn" }，最后一条必须无 when 作为兜底，且交互过程中至少触发 2 条不同叙事。
-9. metrics (可选 1..4 项): { id, label, ref, unit?, maxDisplay? }。
-10. nodes: 目标 8..12 个精心摆放的 SVG 场景节点（至少 6 个）（总数不超过 ${ENGINE_LIMITS.maxNodes}，嵌套深度不超过 ${ENGINE_LIMITS.maxNodeDepth}）：
-   - 允许 kind: ${ALLOWED_NODE_KINDS.join(', ')}。
-   - fill/stroke 仅允许 "none"、#RRGGBB 或 "url(#grad-sky)" / "url(#grad-surface)" / "url(#grad-accent)" / "url(#grad-glow)"。
-   - 节点必须有唯一 id，例如 {"id":"lamp","kind":"circle","cx":320,"cy":160,"r":18,"fill":"#F2B65C","bind":{"visibleWhen":{"op":"gte","ref":"deliveries","value":1}}}。
-   - 简单数值条件的字段为 op/ref/value，例如 {"op":"gte","ref":"deliveries","value":1}。表达式变量为 {"op":"var","ref":"deliveries"}。
-   - glow 仅允许: ${ALLOWED_GLOWS.join(', ')}；motion 仅允许: ${ALLOWED_MOTIONS.join(', ')}。
-   - 至少 3 个不同的可见图元分别绑定主控件状态。例如滑块同时改变云的位置、窗灯透明度和星环旋转；不要只改变文字或单个灯。至少 3 个节点包含 bind（visibleWhen / opacity / translateX / translateY / rotate+rotateOrigin / scale+scaleOrigin / fillWhen）且在交互时切实发生变化！
-11. probes (建议 2..4 项): { id, label, steps: [{type:"slider",controlId,value}|{type:"button",controlId}|{type:"toggle",controlId,value}], expect: Condition }，用于服务端确定性轨迹断言。`
+const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界配方构建师。
+请根据用户创意与已确认规划，原创设计一个扁平的 WorldRecipe JSON 对象（仅输出合法 JSON，禁止任何脚本、HTML 或外部 URL）。
+服务端编译器会把你的配方确定性编译为完整可交互 SVG 舞台（画布宽 ${RECIPE_STAGE_WIDTH}、高 ${RECIPE_STAGE_HEIGHT}，左上角 (0,0)，中心 (320,195)）。
+
+必须严格遵守以下规范：
+1. 基础信息：
+   - title (2..24字)、summary (10..120字)、caption (4..56字操作提示)。
+   - atmosphere 属于 [${ALLOWED_ATMOSPHERES.join(', ')}]。
+   - palette 包含 7 个 #RRGGBB 十六进制色值：skyTop, skyBottom, surface, accent, accentSoft, ink, panel。
+2. 主控件 control（根据创意自由选择 ${ALLOWED_RECIPE_CONTROL_KINDS.join(' / ')}，所有动效由同一归一化进度 progress ∈ [0, 1] 驱动）：
+   - slider（连续滑块）：min < max，step > 0 且 (max - min) 能被 step 整除（如 min:0, max:100, step:5, initial:30），initial 在 [min, max] 内；lowLabel/highLabel 为两端文字。
+   - button（计数阈值循环）：min < max，step > 0，总步数 (max - min)/step 为 ${RECIPE_LIMITS.minButtonSteps}..${RECIPE_LIMITS.maxButtonSteps} 的整数（如 min:0, max:3, step:1, initial:0 表示按 3 次依次触发、第 4 次归零循环）；initial 在步进格点上。
+   - toggle（状态开关）：固定 min:0, max:1, step:1，initial 只能是 0（关）或 1（开）；lowLabel 为关闭文案，highLabel 为开启文案。
+   - unit 为单位（如 "%"、"次" 或空字符串 ""）。
+3. 叙事 narratives（2..4 条）：
+   - 每项含 threshold (0..1)、title、detail、tone (${ALLOWED_TONES.join('/')})。
+   - 至少包含 2 个不同的 threshold（例如 0、0.45、0.85），且至少 1 条 threshold > 0。
+4. 视觉图层 layers（6..14 个，按从后到前绘制顺序原创构图）：
+   - id：字母开头的唯一英文标识（如 "sky-bg", "moon-disc", "lantern-1"）。
+   - shape：${ALLOWED_RECIPE_SHAPES.join(', ')}。
+   - 坐标与尺寸：x, y 为左上角（text 为锚点中心，line 为起点）；所有面积图元的 width、height 必须 >= 4 且落在舞台可见区内；line 用 (width, height) 表示相对偏移且长度 >= 8；text 用 height 表示字号 (10..40) 且 text 必填（非 text 图层 text 填 ""）。
+   - fill：#RRGGBB、内置渐变 "url(#grad-sky)" / "url(#grad-surface)" / "url(#grad-accent)" / "url(#grad-glow)" 或 "none"（text 必须用 #RRGGBB）；stroke 填 ""、"none" 或 #RRGGBB；fill 与 stroke 不可同时不可见。
+   - opacity 在 0.05..1；glow 属于 [${ALLOWED_GLOWS.join(', ')}]；motion 属于 [${ALLOWED_MOTIONS.join(', ')}]。
+   - 语义效果 effect（属于 [${ALLOWED_RECIPE_EFFECTS.join(', ')}]）：
+     * 至少 4 个非文字图元（底限 ${RECIPE_LIMITS.minActiveVisualLayers} 个）使用非 "none" 的 effect，形成丰富多层次联动！
+     * "opacity"：effectFrom/effectTo ∈ [0, 1] 且差值 >= 0.15。
+     * "shiftX"：effectFrom/effectTo ∈ [-320, 320] 且差值 >= 8。
+     * "shiftY"：effectFrom/effectTo ∈ [-240, 240] 且差值 >= 8。
+     * "rotate"：effectFrom/effectTo ∈ [-360, 360] 且差值 >= 8（自动绕图元中心旋转）。
+     * "scale"：effectFrom/effectTo ∈ [0.25, 2.5] 且差值 >= 0.1（自动绕图元中心缩放）。
+     * "reveal"：progress >= threshold 时显露，threshold ∈ [0.05, 1]。
+     * "hide"：progress <= threshold 时可见、超过时隐藏，threshold ∈ [0, 0.95]。
+     * "tint"：progress >= threshold 时切换为 activeFill，threshold ∈ [0.05, 1]，activeFill 必须是与基础色不同的 #RRGGBB。
+     * 其他未使用的参数字段填 0 或 "" 即可。`
+
+function adaptModelCandidate(
+  payload: unknown,
+  fallbackTitle?: string,
+): unknown {
+  // Retain safe read compatibility for historical full WorldSpec drafts/unit fixtures.
+  if (isLegacyWorldSpecCandidate(payload)) {
+    return payload
+  }
+
+  const compiled = compileRecipeToWorldSpec(payload)
+  if (compiled.ok) {
+    return compiled.spec
+  }
+
+  const rawTitle =
+    typeof (payload as Record<string, unknown> | null)?.title === 'string'
+      ? String((payload as Record<string, unknown>).title).trim().slice(0, 48)
+      : undefined
+  const issueSummary = compiled.issues
+    .slice(0, 6)
+    .map((issue) => `${issue.path}: ${issue.message}`)
+    .join('；')
+
+  return {
+    _recipeError: issueSummary || '世界配方校验失败',
+    _recipeIssues: compiled.issues.slice(0, 12),
+    _previousRecipe: payload,
+    ...(rawTitle || fallbackTitle ? { title: rawTitle || fallbackTitle } : {}),
+  }
+}
+
+function readRecipeDiagnostic(previousSpec: unknown): {
+  error?: string
+  issues: ValidationIssue[]
+  previousRecipe?: unknown
+} {
+  if (typeof previousSpec !== 'object' || previousSpec === null || Array.isArray(previousSpec)) {
+    return { issues: [] }
+  }
+  const rec = previousSpec as Record<string, unknown>
+  const issues: ValidationIssue[] = Array.isArray(rec._recipeIssues)
+    ? rec._recipeIssues.filter(
+        (item): item is ValidationIssue =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as Record<string, unknown>).path === 'string' &&
+          typeof (item as Record<string, unknown>).message === 'string',
+      )
+    : []
+  const error = typeof rec._recipeError === 'string' ? rec._recipeError : undefined
+  const previousRecipe = '_previousRecipe' in rec ? rec._previousRecipe : undefined
+  return { error, issues, previousRecipe }
+}
 
 export async function runPlanCall(
   env: Env,
@@ -244,10 +320,18 @@ export async function runBuildCall(
   const userPrompt = [
     `用户创意：${prompt}`,
     `已确认的规划 WorldPlan：\n${JSON.stringify(plan, null, 2)}`,
-    '请严格按 WorldSpec v1 规范生成完整可运行的 JSON。确保所有引用的变量/动作均已声明、主控件(primary:true)唯一、至少3个视觉节点绑定了状态变化、所有 probes 断言与规则一致。仅输出 JSON 对象。',
+    '请严格按 WorldRecipe 规范原创设计场景图层、配色、文字、控件与语义动效，仅输出合法 JSON 对象。确保至少 4 个非文字图元拥有有效的动态 effect 且所有坐标、范围、阈值完全合法。',
   ].join('\n\n')
 
-  const raw = await runLlamaJson(env.AI, model, BUILD_SCHEMA_GUIDE, userPrompt, 3200, 0.25)
+  const raw = await runLlamaJson(
+    env.AI,
+    model,
+    RECIPE_BUILD_SYSTEM_PROMPT,
+    userPrompt,
+    2800,
+    0.25,
+    RECIPE_SCHEMA,
+  )
   const extracted = extractJsonPayload(raw)
   if (!extracted.ok) {
     // Return diagnostic wrapper so verify records a clear failed evidence version and allows 1 repair
@@ -255,11 +339,15 @@ export async function runBuildCall(
       specCandidate: {
         _parseError: extracted.reason,
         _rawPreview: extracted.rawText,
+        title: plan.title,
       },
       model,
     }
   }
-  return { specCandidate: extracted.value, model }
+  return {
+    specCandidate: adaptModelCandidate(extracted.value, plan.title),
+    model,
+  }
 }
 
 export async function runRepairCall(
@@ -278,36 +366,56 @@ export async function runRepairCall(
     .map((c) => `- [${c.id}] ${c.label}: ${c.detail}`)
     .join('\n')
 
+  const diag = readRecipeDiagnostic(previousSpec)
+  const recipeIssueLines = diag.issues
+    .slice(0, 8)
+    .map((issue) => `- ${issue.path}: ${issue.message}`)
+    .join('\n')
+
+  const previousPayloadForPrompt = diag.previousRecipe ?? previousSpec
   const userPrompt = [
     `用户创意：${prompt}`,
     plan ? `原始规划 WorldPlan：\n${JSON.stringify(plan, null, 2)}` : '',
-    `上一版未通过服务端校验的失败检查项：\n${failedSummary}`,
-    `上一版规范 JSON（截断保护）：\n${JSON.stringify(previousSpec).slice(0, 14_000)}`,
-    '请针对上述失败检查项逐一修复，输出一个完整且严格合法的 WorldSpec v1 JSON 对象（不要省略任何必需字段，不要输出多余说明）。',
+    failedSummary ? `上一版未通过服务端校验的失败检查项：\n${failedSummary}` : '',
+    recipeIssueLines ? `上一版配方校验具体问题：\n${recipeIssueLines}` : '',
+    `上一版配方/草稿 JSON（截断保护）：\n${JSON.stringify(previousPayloadForPrompt).slice(0, 12_000)}`,
+    '请针对上述失败检查项与配方问题逐一修复，输出一个完整且严格合法的 WorldRecipe JSON 对象（仅输出 JSON，不要多余说明）。',
   ]
     .filter(Boolean)
     .join('\n\n')
 
-  const raw = await runLlamaJson(env.AI, model, BUILD_SCHEMA_GUIDE, userPrompt, 3200, 0.2)
+  const raw = await runLlamaJson(
+    env.AI,
+    model,
+    RECIPE_BUILD_SYSTEM_PROMPT,
+    userPrompt,
+    2800,
+    0.2,
+    RECIPE_SCHEMA,
+  )
   const extracted = extractJsonPayload(raw)
-  const repairReason = failedChecks
+  const checkSummary = failedChecks
     .filter((c) => !c.passed)
     .map((c) => `${c.label}：${c.detail}`)
     .join('；')
-    .slice(0, 280)
+  const repairReason = (diag.error ? `配方校验：${diag.error}；${checkSummary}` : checkSummary).slice(
+    0,
+    280,
+  )
 
   if (!extracted.ok) {
     return {
       specCandidate: {
         _parseError: extracted.reason,
         _rawPreview: extracted.rawText,
+        ...(plan?.title ? { title: plan.title } : {}),
       },
       model,
       repairReason,
     }
   }
   return {
-    specCandidate: extracted.value,
+    specCandidate: adaptModelCandidate(extracted.value, plan?.title),
     model,
     repairReason,
   }
