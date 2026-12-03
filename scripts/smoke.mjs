@@ -1,8 +1,10 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 
 const baseUrl = new URL(process.env.FOUNDRY_URL ?? 'http://127.0.0.1:8787')
 const live = process.argv.includes('--live')
 const prompt = process.env.FOUNDRY_PROMPT ?? '做一个北斗报时亭：每按一次击鼓，三次后点亮屋顶，第四次恢复初始。'
+const revision = process.env.FOUNDRY_REVISION_PROMPT ??
+  '保留此世界的主控玩法，把整个场景改成初雪后的蓝白色，并让天空和中心物体随主控件变化。'
 let ownerCookie = ''
 
 async function request(path, { body, owner = true } = {}) {
@@ -20,7 +22,11 @@ async function request(path, { body, owner = true } = {}) {
   })
   if (owner && !ownerCookie) {
     const cookie = response.headers.getSetCookie().find(value => /HttpOnly/i.test(value))
-    if (cookie) ownerCookie = cookie.split(';', 1)[0]
+    if (cookie) {
+      assert.match(cookie, /SameSite=Lax/i)
+      if (baseUrl.protocol === 'https:') assert.match(cookie, /(?:^|;)\s*Secure(?:;|$)/i)
+      ownerCookie = cookie.split(';', 1)[0]
+    }
   }
   assert.match(response.headers.get('Content-Type') ?? '', /application\/json/)
   return { status: response.status, data: await response.json() }
@@ -44,6 +50,7 @@ if (!live) {
   console.log('Static app, JSON routing and generation availability checked.')
 } else {
   assert.equal(health.data.generation, true, 'Live generation is unavailable')
+  const startedAt = performance.now()
   const created = await request('/api/projects', { body: { prompt } })
   assert.ok([200, 201].includes(created.status))
   assert.ok(ownerCookie, 'Anonymous ownership requires an HttpOnly cookie')
@@ -59,6 +66,8 @@ if (!live) {
       const step = await request(projectPath + '/step', { body: {} })
       assert.equal(step.status, 200, step.data.error)
       assert.equal(step.data.project.id, project.id)
+      const newEvents = step.data.project.events.slice(project.events.length)
+      for (const event of newEvents) console.log(event.stage + ': ' + event.label)
       project = step.data.project
     }
     assert.equal(project.status, 'ready', project.error)
@@ -68,6 +77,8 @@ if (!live) {
   function activeVersion(project) {
     const active = project.versions.find(version => version.id === project.activeVersionId)
     assert.ok(active?.html && active.checks.length > 0 && active.checks.every(check => check.passed))
+    assert.match(active.html, /default-src 'none'/)
+    assert.ok(!/<script\s+[^>]*src\s*=/i.test(active.html))
     return active
   }
 
@@ -81,10 +92,13 @@ if (!live) {
 
   if (process.argv.includes('--revisions')) {
     const iteration = await request(projectPath + '/step', {
-      body: { prompt: '把同一座北斗报时亭改成翡翠绿，第三次敲鼓后照亮屋檐和松树。' },
+      body: { prompt: revision },
     })
     assert.equal(iteration.status, 200, iteration.data.error)
     assert.equal(iteration.data.project.activeVersionId, active.id)
+    for (const event of iteration.data.project.events.slice(project.events.length)) {
+      console.log(event.stage + ': ' + event.label)
+    }
     const nextVersion = activeVersion(await finish(iteration.data.project))
     assert.notEqual(nextVersion.id, active.id)
 
@@ -95,4 +109,5 @@ if (!live) {
     console.log('A second verified version and persistent restore passed.')
   }
   console.log('Live generation, private access, deterministic checks and stored HTML recovery passed.')
+  console.log('Duration: ' + ((performance.now() - startedAt) / 1000).toFixed(1) + ' s')
 }
