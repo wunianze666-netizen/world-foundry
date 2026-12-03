@@ -56,19 +56,44 @@ const projectPath = '/api/projects/' + encodeURIComponent(project.id)
 const otherSession = await request(projectPath, { owner: false })
 assert.ok([401, 403, 404].includes(otherSession.status))
 
-for (let index = 0; index < 8 && project.status === 'running'; index++) {
-  const step = await request(projectPath + '/step', { body: {} })
-  assert.equal(step.status, 200, step.data.error)
-  assert.equal(step.data.project.id, project.id)
-  project = step.data.project
+async function finish(project) {
+  for (let index = 0; index < 8 && project.status === 'running'; index++) {
+    const step = await request(projectPath + '/step', { body: {} })
+    assert.equal(step.status, 200, step.data.error)
+    assert.equal(step.data.project.id, project.id)
+    project = step.data.project
+  }
+  assert.equal(project.status, 'ready', project.error)
+  return project
 }
 
-assert.equal(project.status, 'ready', project.error)
-const active = project.versions.find(version => version.id === project.activeVersionId)
-assert.ok(active?.html && active.checks.length > 0 && active.checks.every(check => check.passed))
+function activeVersion(project) {
+  const active = project.versions.find(version => version.id === project.activeVersionId)
+  assert.ok(active?.html && active.checks.length > 0 && active.checks.every(check => check.passed))
+  return active
+}
+
+project = await finish(project)
+const active = activeVersion(project)
 assert.ok(project.events.length >= 3)
 const reloaded = await request(projectPath)
 assert.equal(reloaded.status, 200)
 assert.equal(reloaded.data.project.activeVersionId, active.id)
 assert.equal(reloaded.data.project.versions.find(version => version.id === active.id)?.html, active.html)
+
+if (process.argv.includes('--revisions')) {
+  const iteration = await request(projectPath + '/step', {
+    body: { prompt: '把同一座北斗报时亭改成翡翠绿，第三次敲鼓后照亮屋檐和松树。' },
+  })
+  assert.equal(iteration.status, 200, iteration.data.error)
+  assert.equal(iteration.data.project.activeVersionId, active.id)
+  const nextVersion = activeVersion(await finish(iteration.data.project))
+  assert.notEqual(nextVersion.id, active.id)
+
+  const restore = await request(projectPath + '/restore', { body: { versionId: active.id } })
+  assert.equal(restore.status, 200, restore.data.error)
+  assert.equal(restore.data.project.activeVersionId, active.id)
+  assert.equal((await request(projectPath)).data.project.activeVersionId, active.id)
+  console.log('A second verified version and persistent restore passed.')
+}
 console.log('Live generation, private access, deterministic checks and stored HTML recovery passed.')

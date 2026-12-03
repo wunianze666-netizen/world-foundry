@@ -24,9 +24,27 @@ A failed version remains available as evidence and is never activated. API error
 ## Start here
 
 Install the locked dependencies with `npm ci` on Node.js 22 or newer.
-`npm run typecheck` checks the shared contract and client. The initial foundation includes
-the two original gallery covers, a local D1 binding and an HTTP smoke script.
-As the runner and interface land, this document will track the commands for the playable demo.
+`npm run typecheck` checks the project, and `npm test` exercises the world compiler
+and verification logic. Two self-contained exhibits demonstrate continuous tide
+simulation and a three-delivery firefly cycle. Their checks run against actual
+interaction traces.
 
 The gallery artwork depicts a moonlit tide observatory and a firefly post office.
 It was generated for this project and is optimized as a two-panel WebP.
+
+## Cloudflare release setup
+
+The production environment uses a dedicated D1 database, an AI binding and a
+server-side SESSION_SECRET. GitHub contains configuration and migrations, while
+the session secret is stored in Wrangler. For a new environment, create the database,
+update its ID in the production binding, apply migrations, and set the secret:
+
+```powershell
+npx wrangler d1 migrations apply world-foundry --remote --env production
+npx wrangler secret put SESSION_SECRET --env production
+```
+
+After deployment, set FOUNDRY_URL to the release URL and run `npm run smoke`.
+Use `npm run smoke -- --live --revisions` to exercise generation and verify that
+restoring a prior approved version survives a fresh request. That check uses the
+configured provider's inference quota.
