@@ -1,4 +1,4 @@
-/* 世界铸造台 · editorial museum workshop. No external fonts or assets besides /exhibit-covers.webp. */
+﻿/* 世界铸造台 · editorial museum workshop. No external fonts or assets besides /exhibit-covers.webp. */
 
 :root {
   color-scheme: dark;
@@ -437,6 +437,8 @@ button {
 
 .vitrine__frame {
   position: relative;
+  inline-size: 100%;
+  min-inline-size: 0;
   aspect-ratio: 640 / 390;
   min-height: 480px;
   overflow: hidden;
