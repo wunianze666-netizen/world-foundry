@@ -4,15 +4,15 @@ export const STAGES: readonly Stage[] = ['plan', 'build', 'verify', 'repair', 's
 
 export const STAGE_LABEL: Record<Stage, string> = {
   plan: '构思',
-  build: '铸造',
+  build: '生成',
   verify: '检验',
   repair: '修复',
-  save: '入藏',
+  save: '上展',
 }
 
 export const STATUS_LABEL: Record<Project['status'], string> = {
-  running: '铸造中',
-  ready: '已入藏',
+  running: '生成中',
+  ready: '已上展',
   failed: '未通过',
 }
 

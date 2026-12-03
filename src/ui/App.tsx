@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+﻿import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { exhibits } from '../engine/exhibits'
-import { Collection } from './Collection'
-import { Composer } from './Composer'
-import { Record } from './Record'
+import { COMPOSER_INPUT_ID, Composer } from './Composer'
+import { Record, Tally } from './Record'
+import { RunStrip } from './RunStrip'
+import { SpecimenTray } from './SpecimenTray'
 import { Stage, type Display } from './Stage'
-import { activeVersion, currentRunEvents } from './format'
+import { activeVersion, currentRunEvents, downloadVersionHtml, isApproved } from './format'
 import { useFoundry } from './useFoundry'
 
 type View = { kind: 'project' } | { kind: 'exhibit'; id: string }
 
 const FALLBACK_ACCENT = '#c9a45c'
+
+function focusComposer() {
+  document.getElementById(COMPOSER_INPUT_ID)?.focus()
+}
 
 export function App() {
   const foundry = useFoundry()
@@ -21,6 +26,12 @@ export function App() {
   )
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [retainedDisplay, setRetainedDisplay] = useState<Display | null>(null)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  // Artwork transitions play only after the visitor has acted, never on first paint or silent boot resume.
+  const [acted, setActed] = useState(false)
+
+  const inspectorHeadingRef = useRef<HTMLHeadingElement>(null)
+  const inspectorOpenerRef = useRef<HTMLElement | null>(null)
 
   const active = activeVersion(project)
   const activeId = active?.id ?? null
@@ -55,7 +66,7 @@ export function App() {
         html: exhibit.html,
         checks: exhibit.checks,
         accent: exhibit.accent,
-        plate: `馆藏 · ${String(index + 1).padStart(2, '0')}`,
+        plate: `馆藏 ${String(index + 1).padStart(2, '0')}`,
       }
     }
     if (!active) return null
@@ -67,7 +78,7 @@ export function App() {
       html: active.html,
       checks: active.checks,
       accent: FALLBACK_ACCENT,
-      plate: `第 ${active.number} 版`,
+      plate: `我的作品 · 第 ${active.number} 版`,
     }
   }, [view, active])
 
@@ -82,20 +93,50 @@ export function App() {
   const running = project?.status === 'running'
   const latestStage = project ? currentRunEvents(project.events).at(-1)?.stage ?? null : null
   const canRevise = Boolean(project) && !running
+  const viewedExhibit = view.kind === 'exhibit' ? exhibits.find((exhibit) => exhibit.id === view.id) : undefined
 
-  const startCreate = () => {
+  // Inspector focus management: move focus in on open, return it to the opener on close.
+  useEffect(() => {
+    if (inspectorOpen) inspectorHeadingRef.current?.focus()
+  }, [inspectorOpen])
+
+  const toggleInspector = (event: MouseEvent<HTMLButtonElement>) => {
+    inspectorOpenerRef.current = event.currentTarget
+    setInspectorOpen((open) => !open)
+  }
+
+  const closeInspector = () => {
+    setInspectorOpen(false)
+    const opener = inspectorOpenerRef.current
+    if (opener?.isConnected) opener.focus()
+    else document.querySelector<HTMLButtonElement>('#stage button[aria-controls="inspector"]')?.focus()
+  }
+
+  const onInspectorKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      closeInspector()
+    }
+  }
+
+  const act = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
+    setActed(true)
+    fn(...args)
+  }
+
+  const startCreate = act(() => {
     const text = prompt.trim()
     if (!text) return
     setView({ kind: 'project' })
     foundry.create(text)
-  }
+  })
 
-  const startRevise = () => {
+  const startRevise = act(() => {
     const text = prompt.trim()
     if (!text || !project) return
     setView({ kind: 'project' })
     foundry.revise(text)
-  }
+  })
 
   const healthLabel =
     foundry.generation === true
@@ -103,33 +144,125 @@ export function App() {
       : foundry.generation === false
         ? '生成服务未开放'
         : foundry.healthChecked
-          ? '服务状态未知'
-          : '正在检查服务'
+          ? '生成服务状态未知'
+          : '正在检查生成服务'
+
+  const labelActions = display ? (
+    <>
+      <button
+        type="button"
+        className="btn btn--small btn--outline"
+        aria-expanded={inspectorOpen}
+        aria-controls="inspector"
+        onClick={toggleInspector}
+      >
+        检验记录 <Tally checks={display.checks} />
+      </button>
+      {display.origin === 'project' && active && display.key === `version:${active.id}` && isApproved(active) ? (
+        <button type="button" className="btn btn--small btn--outline" onClick={() => downloadVersionHtml(active)}>
+          下载 HTML
+        </button>
+      ) : null}
+      {viewedExhibit ? (
+        <button
+          type="button"
+          className="btn btn--small btn--quiet"
+          onClick={() => {
+            setPrompt(viewedExhibit.prompt)
+            focusComposer()
+          }}
+        >
+          把这段描述填入输入框
+        </button>
+      ) : null}
+    </>
+  ) : null
 
   return (
     <div className="page">
       <a className="skip-link" href="#stage">
         跳到展台
       </a>
+      <a className="skip-link" href={`#${COMPOSER_INPUT_ID}`}>
+        跳到描述输入框
+      </a>
 
-      <header className="masthead">
-        <div className="masthead__rule">
-          <span className={`health health--${String(foundry.generation)}`}>
-            <span className="health__dot" aria-hidden="true" />
-            {healthLabel}
-          </span>
-        </div>
-        <h1 className="wordmark">
-          <span className="wordmark__cn">世界铸造台</span>
-          <span className="wordmark__en">World Foundry</span>
+      <header className="topbar">
+        <h1 className="brand">
+          <span className="brand__lens" aria-hidden="true" />
+          世界铸造台
         </h1>
-        <p className="masthead__lede">
-          一句话，铸成一个可以亲手拨弄的微型世界。每一版都先过检验，才进入展柜。
+        <p className="topbar__desc">描述一个世界，亲手试试。</p>
+        <button type="button" className="topbar__jump btn btn--small btn--primary" onClick={focusComposer}>
+          新建作品
+        </button>
+        <p className={`health health--${String(foundry.generation)}`}>
+          <span className="health__dot" aria-hidden="true" />
+          {healthLabel}
         </p>
       </header>
 
-      <main className="workshop">
-        <section className="workshop__compose" aria-label="铸造委托">
+      <main className={inspectorOpen ? 'spread has-inspector' : 'spread'}>
+        <SpecimenTray
+          exhibits={exhibits}
+          project={project}
+          viewingExhibitId={view.kind === 'exhibit' ? view.id : null}
+          onViewExhibit={(id) => {
+            setActed(true)
+            setView({ kind: 'exhibit', id })
+          }}
+          onViewProject={() => {
+            setActed(true)
+            setView({ kind: 'project' })
+          }}
+          onStartProject={focusComposer}
+        />
+
+        <div id="stage" className="spread__stage" tabIndex={-1}>
+          <Stage
+            display={display}
+            retained={retained}
+            running={running && view.kind === 'project'}
+            currentStage={latestStage}
+            booting={foundry.booting}
+            animate={acted}
+            actions={labelActions}
+          />
+        </div>
+
+        <section className="spread__desk" aria-label="生成或修改作品">
+          {foundry.error ? (
+            <div className="banner banner--error" role="alert">
+              <p>{foundry.error.message}</p>
+              <div className="banner__actions">
+                {foundry.error.retry ? (
+                  <button type="button" className="btn btn--small" onClick={act(foundry.retry)} disabled={foundry.busy}>
+                    重试
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn--small btn--quiet" onClick={foundry.dismissError}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {foundry.notice ? (
+            <div className="banner banner--notice" role="status">
+              <p>{foundry.notice}</p>
+              <div className="banner__actions">
+                {foundry.stalled ? (
+                  <button type="button" className="btn btn--small" onClick={act(foundry.resume)}>
+                    继续生成
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn--small btn--quiet" onClick={foundry.dismissNotice}>
+                  知道了
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <Composer
             value={prompt}
             onChange={setPrompt}
@@ -142,75 +275,33 @@ export function App() {
             activeTitle={active?.title ?? (project ? (project.activePrompt ?? project.prompt).slice(0, 24) : null)}
           />
 
-          {foundry.error ? (
-            <div className="banner banner--error" role="alert">
-              <p>{foundry.error.message}</p>
-              <div className="banner__actions">
-                {foundry.error.retry ? (
-                  <button type="button" className="btn btn--small" onClick={foundry.retry} disabled={foundry.busy}>
-                    重试
-                  </button>
-                ) : null}
-                <button type="button" className="btn btn--small btn--ghost" onClick={foundry.dismissError}>
-                  关闭
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {foundry.notice ? (
-            <div className="banner banner--notice" role="status">
-              <p>{foundry.notice}</p>
-              <div className="banner__actions">
-                {foundry.stalled ? (
-                  <button type="button" className="btn btn--small" onClick={foundry.resume}>
-                    继续铸造
-                  </button>
-                ) : null}
-                <button type="button" className="btn btn--small btn--ghost" onClick={foundry.dismissNotice}>
-                  知道了
-                </button>
-              </div>
-            </div>
+          {project ? (
+            <RunStrip
+              project={project}
+              busy={foundry.busy}
+              stalled={foundry.stalled}
+              inspectorOpen={inspectorOpen}
+              onResume={act(foundry.resume)}
+              onToggleInspector={toggleInspector}
+            />
           ) : null}
         </section>
 
-        <div className="workshop__grid">
-          <div id="stage" className="workshop__stage" tabIndex={-1}>
-            <div className="section-head section-head--inline">
-              <p className="eyebrow">On Stage</p>
-              <div className="stage-switch" role="group" aria-label="展台内容">
-                <button
-                  type="button"
-                  className="chip"
-                  aria-pressed={view.kind === 'project'}
-                  disabled={!project}
-                  onClick={() => setView({ kind: 'project' })}
-                >
-                  我的作品
-                </button>
-                {exhibits.map((exhibit, index) => (
-                  <button
-                    key={exhibit.id}
-                    type="button"
-                    className="chip"
-                    aria-pressed={view.kind === 'exhibit' && view.id === exhibit.id}
-                    onClick={() => setView({ kind: 'exhibit', id: exhibit.id })}
-                  >
-                    馆藏 {String(index + 1).padStart(2, '0')} · {exhibit.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <Stage
-              display={display}
-              retained={retained}
-              running={running && view.kind === 'project'}
-              currentStage={latestStage}
-              booting={foundry.booting}
-            />
-          </div>
-
+        <aside
+          id="inspector"
+          className="inspector"
+          hidden={!inspectorOpen}
+          aria-labelledby="inspector-title"
+          onKeyDown={onInspectorKeyDown}
+        >
+          <header className="inspector__head">
+            <h2 id="inspector-title" className="inspector__title" ref={inspectorHeadingRef} tabIndex={-1}>
+              检验记录
+            </h2>
+            <button type="button" className="btn btn--small btn--quiet" onClick={closeInspector}>
+              关闭<span className="visually-hidden">检验记录</span>
+            </button>
+          </header>
           <Record
             project={project}
             display={display}
@@ -218,28 +309,14 @@ export function App() {
             stalled={foundry.stalled}
             selectedVersionId={selectedVersionId}
             onSelectVersion={setSelectedVersionId}
-            onResume={foundry.resume}
-            onRestore={foundry.restore}
+            onResume={act(foundry.resume)}
+            onRestore={act(foundry.restore)}
           />
-        </div>
-
-        <Collection
-          exhibits={exhibits}
-          viewingId={view.kind === 'exhibit' ? view.id : null}
-          onView={(id) => {
-            setView({ kind: 'exhibit', id })
-            document.getElementById('stage')?.focus({ preventScroll: false })
-          }}
-          onBorrow={(text) => {
-            setPrompt(text)
-            document.querySelector<HTMLTextAreaElement>('.composer__input')?.focus()
-          }}
-        />
+        </aside>
       </main>
 
       <footer className="colophon">
-        <p>世界铸造台 · World Foundry</p>
-        <p>所有作品均为自包含 HTML，在无同源权限的隔离沙箱中运行，不加载任何外部资源。</p>
+        <p>所有作品均为自包含 HTML，在仅允许脚本、无同源权限的沙箱中运行，不加载任何外部资源。</p>
       </footer>
     </div>
   )

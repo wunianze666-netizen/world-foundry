@@ -3,6 +3,8 @@ import type { Generation } from './useFoundry'
 
 import { MAX_PROMPT_LEN, MIN_PROMPT_LEN } from '../contract'
 
+export const COMPOSER_INPUT_ID = 'composer-input'
+
 interface ComposerProps {
   value: string
   onChange(value: string): void
@@ -26,7 +28,6 @@ export function Composer({
   healthChecked,
   activeTitle,
 }: ComposerProps) {
-  const fieldId = useId()
   const hintId = useId()
   const trimmed = value.trim()
   const disabledByService = generation === false
@@ -44,23 +45,23 @@ export function Composer({
     }
   }
 
-  let hint = 'Ctrl / ⌘ + Enter 铸造新世界。每件作品都会经过构思、铸造、检验，必要时修复后才入藏。'
-  if (disabledByService) hint = '生成服务当前未开放。下方两件馆藏展品仍可完整游玩与检阅。'
-  else if (trimmed.length > 0 && trimmed.length < MIN_PROMPT_LEN) hint = '请至少输入 4 个字符。'
-  else if (healthChecked && generation === null) hint = '暂时无法确认生成服务状态，仍可尝试提交；失败时会给出原因。'
+  let hint = 'Ctrl / ⌘ + Enter 生成新作品。生成后自动检验，未通过检验的版本不会上展。'
+  if (disabledByService) hint = '生成服务当前未开放。左侧馆藏展品仍可完整操作与检阅。'
+  else if (trimmed.length > 0 && trimmed.length < MIN_PROMPT_LEN) hint = `请至少输入 ${MIN_PROMPT_LEN} 个字符。`
+  else if (healthChecked && generation === null) hint = '暂时无法确认生成服务状态，仍可尝试提交；失败时会显示原因。'
 
   return (
-    <form className="composer" onSubmit={submit} aria-busy={busy}>
-      <label className="composer__label" htmlFor={fieldId}>
-        用一句话，写下你想要的微型世界
+    <form className="composer" onSubmit={submit} aria-busy={busy} aria-labelledby="composer-title">
+      <label id="composer-title" className="composer__label" htmlFor={COMPOSER_INPUT_ID}>
+        描述一个可交互的微型世界
       </label>
       <div className="composer__field">
         <textarea
-          id={fieldId}
+          id={COMPOSER_INPUT_ID}
           className="composer__input"
           value={value}
           maxLength={MAX_PROMPT_LEN}
-          rows={2}
+          rows={3}
           placeholder="例如：雨夜的屋顶温室，拧动水阀让雨滴依次唤醒三株夜光植物。"
           aria-describedby={hintId}
           onChange={(event) => onChange(event.target.value)}
@@ -75,23 +76,23 @@ export function Composer({
       </p>
       <div className="composer__actions">
         <button type="submit" className="btn btn--primary" disabled={!canSubmit}>
-          {busy ? '铸造台忙碌中…' : '铸造新世界'}
+          {busy ? '处理中…' : '生成新作品'}
         </button>
         <button
           type="button"
-          className="btn btn--ghost"
+          className="btn btn--outline"
           disabled={!canSubmit || !canRevise}
           onClick={onRevise}
-          title={canRevise && activeTitle ? `在「${activeTitle}」的基础上生成新版本` : undefined}
+          aria-describedby={canRevise && activeTitle ? 'composer-base' : undefined}
         >
-          在此基础上修改
+          修改当前作品
         </button>
-        {canRevise && activeTitle ? (
-          <span className="composer__base">
-            修改对象：<strong>{activeTitle}</strong>
-          </span>
-        ) : null}
       </div>
+      {canRevise && activeTitle ? (
+        <p id="composer-base" className="composer__base">
+          修改对象：<strong>{activeTitle}</strong>
+        </p>
+      ) : null}
     </form>
   )
 }

@@ -1,8 +1,9 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { Check, Stage as StageName } from '../contract'
 import { STAGE_LABEL } from './format'
+import { nextReveal, type RevealState } from './reveal'
 
-/** One verified, self-contained artifact that may be shown in the vitrine. */
+/** One verified, self-contained artifact that may be shown in the viewing chamber. */
 export interface Display {
   key: string
   origin: 'project' | 'exhibit'
@@ -11,7 +12,7 @@ export interface Display {
   html: string
   checks: Check[]
   accent: string
-  /** e.g. "第 3 版" or "馆藏 · 01" */
+  /** e.g. "第 3 版" or "馆藏 01" */
   plate: string
 }
 
@@ -22,46 +23,67 @@ interface StageProps {
   running: boolean
   currentStage: StageName | null
   booting: boolean
+  /** Transitions only play after the visitor has acted; boot-time resume stays still. */
+  animate: boolean
+  /** Label actions (inspector toggle, download, borrow…) rendered by the parent. */
+  actions?: ReactNode
 }
 
-export function Stage({ display, retained, running, currentStage, booting }: StageProps) {
+export function Stage({ display, retained, running, currentStage, booting, animate, actions }: StageProps) {
   const style = { '--accent': display?.accent ?? '#c9a45c' } as CSSProperties
 
+  // Derived state: decided once per artifact key, so polling re-renders never restart a transition.
+  const [reveal, setReveal] = useState<RevealState>(() => ({ key: display?.key ?? null, kind: 'none' }))
+  const next = nextReveal(reveal, display, animate)
+  if (next !== reveal) setReveal(next)
+  const kind = next.kind
+
   return (
-    <figure className="vitrine" style={style}>
-      <div className="vitrine__frame">
+    <figure className="chamber" style={style} data-reveal={kind}>
+      <div className="chamber__frame">
         {display ? (
           <iframe
             key={display.key}
-            className="vitrine__iframe"
+            className="chamber__iframe"
             title={`${display.title} · 可交互微型世界`}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             srcDoc={display.html}
           />
         ) : (
-          <div className="vitrine__empty">
-            <p className="vitrine__empty-title">{booting ? '正在调取上次的作品…' : '展台空置'}</p>
-            <p>{booting ? '凭浏览器中的匿名凭证恢复。' : '从下方馆藏挑一件，或写下一句话铸造新世界。'}</p>
+          <div className="chamber__empty">
+            <p className="chamber__empty-title">{booting ? '正在恢复上次的作品…' : '展台空置'}</p>
+            <p>{booting ? '使用本浏览器保存的匿名凭证恢复。' : '从左侧选择一件展品，或写下描述生成新作品。'}</p>
           </div>
         )}
+
+        {/* Decorative transition layers: keyed per artifact, pointer-events none, never block the scene. */}
+        {display && kind !== 'none' ? (
+          <div key={`fx:${display.key}`} className={`chamber__fx chamber__fx--${kind}`} aria-hidden="true">
+            <span className="fx-ring" />
+            <span className="fx-line" />
+          </div>
+        ) : null}
+
         {running ? (
-          <div className="vitrine__badge" role="status">
-            <span className="pulse" aria-hidden="true" />
-            {currentStage ? `铸造中 · ${STAGE_LABEL[currentStage]}` : '铸造中'}
+          <div className="chamber__readout" role="status">
+            <span className="readout__dot" aria-hidden="true" />
+            {currentStage ? `生成中 · ${STAGE_LABEL[currentStage]}` : '生成中'}
           </div>
         ) : null}
       </div>
+
       {display ? (
-        <figcaption className="plate">
-          <div className="plate__head">
-            <span className="plate__no">{display.plate}</span>
-            <h2 className="plate__title">{display.title}</h2>
+        <figcaption className="label" key={`label:${display.key}`}>
+          <div className="label__text">
+            <p className="label__no">{display.plate}</p>
+            <h2 className="label__title">{display.title}</h2>
+            <p className="label__summary">{display.summary}</p>
+            {retained ? (
+              <p className="label__retained">新版本尚在生成或未通过检验，展台保留上一件已验证作品。</p>
+            ) : null}
           </div>
-          <p className="plate__summary">{display.summary}</p>
-          {retained ? (
-            <p className="plate__retained">新作品尚在铸造或未通过检验，展台保留上一件已验证作品。</p>
-          ) : null}
+          {actions ? <div className="label__actions">{actions}</div> : null}
         </figcaption>
       ) : null}
     </figure>

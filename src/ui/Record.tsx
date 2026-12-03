@@ -46,7 +46,7 @@ function CheckList({ checks, emptyText }: { checks: Check[]; emptyText: string }
   )
 }
 
-function Tally({ checks }: { checks: Check[] }) {
+export function Tally({ checks }: { checks: Check[] }) {
   const { passed, total } = passCount(checks)
   if (total === 0) return null
   const ok = passed === total
@@ -61,8 +61,10 @@ function RunSection({ project, busy, stalled, onResume }: Pick<RecordProps, 'pro
   if (!project) {
     return (
       <section className="record__section" aria-labelledby="rec-run">
-        <h3 id="rec-run" className="record__h">铸造进程</h3>
-        <p className="record__empty">尚无铸造记录。提交一句话后，这里会逐条记录服务器实际执行的阶段。</p>
+        <h3 id="rec-run" className="record__h">
+          工作日志
+        </h3>
+        <p className="record__empty">尚无生成记录。提交描述后，这里逐条记录服务器实际执行的阶段。</p>
       </section>
     )
   }
@@ -75,7 +77,7 @@ function RunSection({ project, busy, stalled, onResume }: Pick<RecordProps, 'pro
   return (
     <section className="record__section" aria-labelledby="rec-run">
       <h3 id="rec-run" className="record__h">
-        铸造进程
+        工作日志
         <span className={`status status--${project.status}`}>{STATUS_LABEL[project.status]}</span>
       </h3>
       <p className="record__prompt">“{project.activePrompt ?? project.prompt}”</p>
@@ -93,10 +95,6 @@ function RunSection({ project, busy, stalled, onResume }: Pick<RecordProps, 'pro
         })}
       </ol>
 
-      <div aria-live="polite" className="visually-hidden">
-        {latest ? `${STAGE_LABEL[latest.stage]}：${latest.label}` : ''}
-      </div>
-
       {project.error ? (
         <p className="record__error">
           <strong>失败原因：</strong>
@@ -108,14 +106,14 @@ function RunSection({ project, busy, stalled, onResume }: Pick<RecordProps, 'pro
         <div className="record__stalled">
           <p>本轮仍在服务器端进行，但推进已暂停。</p>
           <button type="button" className="btn btn--small" onClick={onResume} disabled={busy}>
-            继续铸造
+            继续生成
           </button>
         </div>
       ) : null}
 
       {log.length > 0 ? (
         <details className="log" open={project.status === 'running'}>
-          <summary>工作日志（{project.events.length} 条）</summary>
+          <summary>全部事件（{project.events.length} 条，显示最近 {log.length} 条）</summary>
           <ol className="log__list">
             {log.map((event, index) => (
               <li key={`${event.at}-${index}`}>
@@ -179,7 +177,7 @@ function VersionDiagnostics({
       <div className="diag__actions">
         {isActive && approved ? (
           <button type="button" className="btn btn--small" onClick={() => downloadVersionHtml(version)}>
-            下载当前版本 HTML
+            下载第 {version.number} 版 HTML
           </button>
         ) : null}
         {!isActive && approved ? (
@@ -196,18 +194,18 @@ function VersionDiagnostics({
               >
                 确认恢复第 {version.number} 版
               </button>
-              <button type="button" className="btn btn--small btn--ghost" onClick={() => setConfirming(null)}>
+              <button type="button" className="btn btn--small btn--quiet" onClick={() => setConfirming(null)}>
                 取消
               </button>
             </>
           ) : (
             <button
               type="button"
-              className="btn btn--small btn--ghost"
+              className="btn btn--small btn--outline"
               disabled={busy || project.status === 'running'}
               onClick={() => setConfirming(version.id)}
             >
-              恢复为当前版本
+              恢复为上展版本
             </button>
           )
         ) : null}
@@ -227,7 +225,9 @@ function VersionSection({
   if (!project || project.versions.length === 0) {
     return (
       <section className="record__section" aria-labelledby="rec-versions">
-        <h3 id="rec-versions" className="record__h">版本档案</h3>
+        <h3 id="rec-versions" className="record__h">
+          版本档案
+        </h3>
         <p className="record__empty">尚无版本。</p>
       </section>
     )
@@ -238,7 +238,9 @@ function VersionSection({
 
   return (
     <section className="record__section" aria-labelledby="rec-versions">
-      <h3 id="rec-versions" className="record__h">版本档案</h3>
+      <h3 id="rec-versions" className="record__h">
+        版本档案
+      </h3>
       <ul className="versions">
         {versions.map((version) => {
           const isActive = version.id === project.activeVersionId
@@ -266,15 +268,11 @@ function VersionSection({
   )
 }
 
+/** Inspector body: checks for what is on stage, the run log, and the auditable version archive. */
 export function Record(props: RecordProps) {
   const { display } = props
   return (
-    <aside className="record" aria-label="检验记录">
-      <header className="record__header">
-        <p className="eyebrow">Inspection Record</p>
-        <h2 className="record__title">检验记录</h2>
-      </header>
-
+    <div className="record">
       <section className="record__section" aria-labelledby="rec-checks">
         <h3 id="rec-checks" className="record__h">
           展台检验
@@ -300,6 +298,6 @@ export function Record(props: RecordProps) {
         onSelectVersion={props.onSelectVersion}
         onRestore={props.onRestore}
       />
-    </aside>
+    </div>
   )
 }
