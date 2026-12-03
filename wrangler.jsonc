@@ -1,20 +1,47 @@
 ﻿{
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "world-foundry",
-  "main": "worker/index.ts",
-  "compatibility_date": "2026-12-03",
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
-  },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "world-foundry",
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
-  ]
+    "$schema":  "node_modules/wrangler/config-schema.json",
+    "name":  "world-foundry",
+    "main":  "worker/index.ts",
+    "compatibility_date":  "2026-12-03",
+    "assets":  {
+                   "directory":  "./dist",
+                   "binding":  "ASSETS",
+                   "not_found_handling":  "single-page-application",
+                   "run_worker_first":  [
+                                            "/api/*"
+                                        ]
+               },
+    "d1_databases":  [
+                         {
+                             "binding":  "DB",
+                             "database_name":  "world-foundry",
+                             "database_id":  "00000000-0000-0000-0000-000000000000",
+                             "migrations_dir":  "migrations"
+                         }
+                     ],
+    "env":  {
+                "production":  {
+                                   "name":  "world-foundry",
+                                   "workers_dev":  true,
+                                   "preview_urls":  false,
+                                   "vars":  {
+                                                "AI_MODEL":  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                                                "DAILY_MODEL_QUOTA":  "8",
+                                                "PER_USER_HOURLY_QUOTA":  "4",
+                                                "PER_IP_HOURLY_QUOTA":  "6",
+                                                "REQUIRE_SIGNED_SESSION":  "1"
+                                            },
+                                   "ai":  {
+                                              "binding":  "AI"
+                                          },
+                                   "d1_databases":  [
+                                                        {
+                                                            "binding":  "DB",
+                                                            "database_name":  "world-foundry",
+                                                            "database_id":  "191db585-18ce-424b-b2be-f4f7cf461daa",
+                                                            "migrations_dir":  "migrations"
+                                                        }
+                                                    ]
+                               }
+            }
 }

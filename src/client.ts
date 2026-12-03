@@ -57,6 +57,11 @@ export const api = {
     return result.project
   },
 
+  async revise(id: string, prompt: string, signal?: AbortSignal): Promise<Project> {
+    const result = await request<{ project: Project }>(projectPath(id) + '/step', signal, { prompt })
+    return result.project
+  },
+
   async restore(id: string, versionId: string, signal?: AbortSignal): Promise<Project> {
     const result = await request<{ project: Project }>(projectPath(id) + '/restore', signal, { versionId })
     return result.project
