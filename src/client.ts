@@ -1,4 +1,4 @@
-﻿import type { Project } from './contract'
+import type { Project } from './contract'
 
 interface Health {
   ok: boolean
@@ -13,10 +13,13 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, signal?: AbortSignal, body?: object): Promise<T> {
+  // A model stage may consume up to 45 seconds on the Worker. Other routes
+  // should release the interface sooner if the connection stops responding.
+  const deadline = AbortSignal.timeout(path.endsWith('/step') ? 60_000 : 12_000)
   const response = await fetch('/api' + path, {
     method: body === undefined ? 'GET' : 'POST',
     credentials: 'same-origin',
-    signal,
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })

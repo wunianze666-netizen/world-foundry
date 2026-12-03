@@ -147,46 +147,33 @@ export async function consumeModelQuota(
   ipHash: string,
   now = new Date(),
 ): Promise<QuotaCheckResult> {
-  const precheck = await checkModelQuotaAvailable(db, env, ownerId, ipHash, now)
-  if (!precheck.allowed) return precheck
-
   const limits = resolveQuotaLimits(env)
   const day = utcDayKey(now)
   const hour = utcHourKey(now)
-  const nowIso = now.toISOString()
+  // SQLite evaluates the eligibility of all three buckets within one statement.
+  // A request receives all three charges or none, including under concurrency.
+  const result = await db.prepare(
+    `WITH budgets(bucket_key, cap) AS (VALUES (?, ?), (?, ?), (?, ?))
+     INSERT INTO usage_quota (bucket_key, model_calls, step_calls, updated_at)
+     SELECT bucket_key, 1, 0, ? FROM budgets
+     WHERE NOT EXISTS (
+       SELECT 1 FROM budgets b JOIN usage_quota q ON q.bucket_key = b.bucket_key
+       WHERE q.model_calls >= b.cap
+     )
+     ON CONFLICT(bucket_key) DO UPDATE SET
+       model_calls = usage_quota.model_calls + 1,
+       updated_at = excluded.updated_at`,
+  ).bind(
+    `global:day:${day}`, limits.dailyGlobalModelCalls,
+    `owner:${ownerId}:hour:${hour}`, limits.hourlyOwnerModelCalls,
+    `ip:${ipHash}:hour:${hour}`, limits.hourlyIpModelCalls,
+    now.toISOString(),
+  ).run()
 
-  const ownerOk = await incrementBucket(
-    db,
-    `owner:${ownerId}:hour:${hour}`,
-    'model_calls',
-    limits.hourlyOwnerModelCalls,
-    nowIso,
-  )
-  if (!ownerOk) {
-    return { allowed: false, reason: '当前会话本小时生成额度已达上限，请稍后再试。' }
+  if (Number(result.meta.changes) === 3) return { allowed: true }
+  const availability = await checkModelQuotaAvailable(db, env, ownerId, ipHash, now)
+  return {
+    allowed: false,
+    reason: availability.reason ?? '当前模型配额暂不可用，请稍后再试。',
   }
-
-  const ipOk = await incrementBucket(
-    db,
-    `ip:${ipHash}:hour:${hour}`,
-    'model_calls',
-    limits.hourlyIpModelCalls,
-    nowIso,
-  )
-  if (!ipOk) {
-    return { allowed: false, reason: '当前网络本小时模型调用次数已达上限，请稍后再试。' }
-  }
-
-  const globalOk = await incrementBucket(
-    db,
-    `global:day:${day}`,
-    'model_calls',
-    limits.dailyGlobalModelCalls,
-    nowIso,
-  )
-  if (!globalOk) {
-    return { allowed: false, reason: '公共模型每日总额度已用尽，请明日再试或先体验内置展品。' }
-  }
-
-  return { allowed: true }
 }

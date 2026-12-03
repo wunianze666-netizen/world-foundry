@@ -47,6 +47,9 @@ function forget(): void {
 }
 
 function messageOf(error: unknown): string {
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return '请求超时。已保留当前展品，可以重试。'
+  }
   if (error instanceof TypeError) return '网络连接中断，请检查网络后重试。'
   if (error instanceof Error && error.message) return error.message
   return '发生未知错误，请重试。'
@@ -159,11 +162,31 @@ export function useFoundry(): Foundry {
           const outcome = await driveProject(api, next, { signal, onProject: accept })
           if (outcome.kind === 'paused') {
             setNotice(`已连续推进 ${outcome.steps} 个阶段仍未完成，可点击“继续铸造”接着推进。`)
+          } else if (outcome.project.status === 'failed') {
+            setError({
+              message: outcome.project.error ?? '本轮作品未通过检验。',
+              retry: { kind: 'revise', prompt: outcome.project.activePrompt ?? outcome.project.prompt },
+            })
           }
         }
       } catch (caught) {
         if (signal.aborted || isAbortError(caught)) return
-        const retry: Action | null = accepted || action.kind === 'drive' ? { kind: 'drive' } : action
+        let retry: Action | null = accepted || action.kind === 'drive' ? { kind: 'drive' } : action
+        const current = projectRef.current
+        const uncertain = caught instanceof TypeError
+          || (caught instanceof Error && caught.name === 'TimeoutError')
+          || (statusOf(caught) ?? 0) >= 500
+        if (retry.kind === 'drive' && current && uncertain) {
+          const refreshed = await api.load(current.id, signal).catch(() => null)
+          if (signal.aborted) return
+          if (refreshed) {
+            accept(refreshed)
+            if (refreshed.status === 'ready') return
+            if (refreshed.status === 'failed') {
+              retry = { kind: 'revise', prompt: refreshed.activePrompt ?? refreshed.prompt }
+            }
+          }
+        }
         setError({ message: messageOf(caught), retry })
       } finally {
         if (controllerRef.current === controller) {
