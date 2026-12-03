@@ -93,6 +93,7 @@ async function runLlamaJson(
   userPrompt: string,
   maxTokens: number,
   temperature: number,
+  schema?: object,
 ): Promise<unknown> {
   try {
     // Use Workers AI Llama 3.3 JSON mode (cast through unknown for custom env.AI_MODEL flexibility)
@@ -107,7 +108,9 @@ async function runLlamaJson(
       ],
       max_tokens: maxTokens,
       temperature,
-      response_format: { type: 'json_object' },
+      response_format: schema
+        ? { type: 'json_schema', json_schema: schema }
+        : { type: 'json_object' },
     })
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -124,6 +127,30 @@ async function runLlamaJson(
     if (err instanceof ModelCallError) throw err
     throw new ModelCallError('模型服务暂时无法响应，请稍后重试。')
   }
+}
+
+const paletteKeys = ['skyTop', 'skyBottom', 'surface', 'accent', 'accentSoft', 'ink', 'panel']
+const stringSchema = { type: 'string' }
+const stringListSchema = { type: 'array', items: stringSchema, minItems: 1, maxItems: 4 }
+
+const planProperties = {
+  title: stringSchema,
+  summary: stringSchema,
+  atmosphere: { type: 'string', enum: ALLOWED_ATMOSPHERES },
+  palette: {
+    type: 'object',
+    properties: Object.fromEntries(paletteKeys.map(key => [key, stringSchema])),
+    required: paletteKeys,
+  },
+  primaryMechanic: stringSchema,
+  controlsPlan: stringListSchema,
+  visualLayers: stringListSchema,
+  verificationGoals: stringListSchema,
+}
+const PLAN_SCHEMA = {
+  type: 'object',
+  properties: planProperties,
+  required: Object.keys(planProperties),
 }
 
 const PLAN_SYSTEM_PROMPT = `你是 World Foundry（世界铸造台）的微缩交互世界规划师。
@@ -167,9 +194,11 @@ const BUILD_SCHEMA_GUIDE = `你是 World Foundry 的声明式微缩世界构建�
    - 若做按钮阈值循环（如第4次归零），将阈值重置规则放前面并设 "stop": true，递增规则放后面。
 8. narratives: 1..12 项 { id, when?, title, detail, tone?: "calm"|"active"|"highlight"|"warn" }，最后一条必须无 when 作为兜底，且交互过程中至少触发 2 条不同叙事。
 9. metrics (可选 1..4 项): { id, label, ref, unit?, maxDisplay? }。
-10. nodes: 6..48 个 SVG 场景节点（总数不超过 ${ENGINE_LIMITS.maxNodes}，嵌套深度不超过 ${ENGINE_LIMITS.maxNodeDepth}）：
+10. nodes: 目标 8..12 个精心摆放的 SVG 场景节点（至少 6 个）（总数不超过 ${ENGINE_LIMITS.maxNodes}，嵌套深度不超过 ${ENGINE_LIMITS.maxNodeDepth}）：
    - 允许 kind: ${ALLOWED_NODE_KINDS.join(', ')}。
    - fill/stroke 仅允许 "none"、#RRGGBB 或 "url(#grad-sky)" / "url(#grad-surface)" / "url(#grad-accent)" / "url(#grad-glow)"。
+   - 节点必须有唯一 id，例如 {"id":"lamp","kind":"circle","cx":320,"cy":160,"r":18,"fill":"#F2B65C","bind":{"visibleWhen":{"op":"gte","ref":"deliveries","value":1}}}。
+   - 简单数值条件的字段为 op/ref/value，例如 {"op":"gte","ref":"deliveries","value":1}。表达式变量为 {"op":"var","ref":"deliveries"}。
    - glow 仅允许: ${ALLOWED_GLOWS.join(', ')}；motion 仅允许: ${ALLOWED_MOTIONS.join(', ')}。
    - 至少 3 个节点包含 bind（visibleWhen / opacity / translateX / translateY / rotate+rotateOrigin / scale+scaleOrigin / fillWhen）且在交互时切实发生变化！
 11. probes (建议 2..4 项): { id, label, steps: [{type:"slider",controlId,value}|{type:"button",controlId}|{type:"toggle",controlId,value}], expect: Condition }，用于服务端确定性轨迹断言。`
@@ -187,7 +216,7 @@ export async function runPlanCall(
     ? `用户原始/迭代创意：${prompt}\n已有版本概要：${previousSummary}\n请在此基础上规划一个全新可玩版本，输出 WorldPlan JSON。`
     : `用户创意：${prompt}\n请规划一个具有清晰机制与诗意视觉的微缩可玩世界，输出 WorldPlan JSON。`
 
-  const raw = await runLlamaJson(env.AI, model, PLAN_SYSTEM_PROMPT, userPrompt, 1000, 0.35)
+  const raw = await runLlamaJson(env.AI, model, PLAN_SYSTEM_PROMPT, userPrompt, 1100, 0.25, PLAN_SCHEMA)
   const extracted = extractJsonPayload(raw)
   if (!extracted.ok) {
     throw new ModelCallError(`规划阶段 JSON 解析失败：${extracted.reason}`)

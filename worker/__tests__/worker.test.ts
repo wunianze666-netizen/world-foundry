@@ -304,7 +304,10 @@ describe('World Foundry Worker API', () => {
     expect(stepPlan.data.project.events.map((e) => e.stage)).toEqual(['plan'])
     expect(calls).toHaveLength(1)
     expect(calls[0].model).toBe(DEFAULT_AI_MODEL)
-    expect(calls[0].input.response_format).toEqual({ type: 'json_object' })
+    expect(calls[0].input.response_format).toMatchObject({
+      type: 'json_schema',
+      json_schema: { required: expect.arrayContaining(['summary', 'palette', 'primaryMechanic']) },
+    })
 
     // Step 2: build (separate AI call!)
     const stepBuild = await apiJson<{ project: Project }>(env, `/api/projects/${projectId}/step`, {
