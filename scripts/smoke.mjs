@@ -1,0 +1,74 @@
+﻿import assert from 'node:assert/strict'
+
+const baseUrl = new URL(process.env.FOUNDRY_URL ?? 'http://127.0.0.1:8787')
+const live = process.argv.includes('--live')
+const prompt = '做一个北斗报时亭：每按一次击鼓，三次后点亮屋顶，第四次恢复初始。'
+let ownerCookie = ''
+
+async function request(path, { body, owner = true } = {}) {
+  const headers = new Headers()
+  if (body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+    headers.set('Origin', baseUrl.origin)
+  }
+  if (owner && ownerCookie) headers.set('Cookie', ownerCookie)
+  const response = await fetch(new URL(path, baseUrl), {
+    method: body === undefined ? 'GET' : 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(75_000),
+  })
+  if (owner && !ownerCookie) {
+    const cookie = response.headers.getSetCookie().find(value => /HttpOnly/i.test(value))
+    if (cookie) ownerCookie = cookie.split(';', 1)[0]
+  }
+  assert.match(response.headers.get('Content-Type') ?? '', /application\/json/)
+  return { status: response.status, data: await response.json() }
+}
+
+const home = await fetch(baseUrl, { signal: AbortSignal.timeout(15_000) })
+assert.equal(home.status, 200)
+assert.match(await home.text(), /世界铸造台/)
+const health = await request('/api/health')
+assert.equal(health.status, 200)
+assert.equal(health.data.ok, true)
+assert.equal(typeof health.data.generation, 'boolean')
+assert.equal((await request('/api/unknown')).status, 404)
+
+if (!live) {
+  if (!health.data.generation) {
+    const disabled = await request('/api/projects', { body: { prompt } })
+    assert.equal(disabled.status, 503)
+    assert.ok(disabled.data.error)
+  }
+  console.log('Static app, JSON routing and generation availability checked.')
+  process.exit(0)
+}
+
+assert.equal(health.data.generation, true, 'Live generation is unavailable')
+const created = await request('/api/projects', { body: { prompt } })
+assert.ok([200, 201].includes(created.status))
+assert.ok(ownerCookie, 'Anonymous ownership requires an HttpOnly cookie')
+
+let project = created.data.project
+assert.ok(project?.id)
+const projectPath = '/api/projects/' + encodeURIComponent(project.id)
+const otherSession = await request(projectPath, { owner: false })
+assert.ok([401, 403, 404].includes(otherSession.status))
+
+for (let index = 0; index < 8 && project.status === 'running'; index++) {
+  const step = await request(projectPath + '/step', { body: {} })
+  assert.equal(step.status, 200, step.data.error)
+  assert.equal(step.data.project.id, project.id)
+  project = step.data.project
+}
+
+assert.equal(project.status, 'ready', project.error)
+const active = project.versions.find(version => version.id === project.activeVersionId)
+assert.ok(active?.html && active.checks.length > 0 && active.checks.every(check => check.passed))
+assert.ok(project.events.length >= 3)
+const reloaded = await request(projectPath)
+assert.equal(reloaded.status, 200)
+assert.equal(reloaded.data.project.activeVersionId, active.id)
+assert.equal(reloaded.data.project.versions.find(version => version.id === active.id)?.html, active.html)
+console.log('Live generation, private access, deterministic checks and stored HTML recovery passed.')
