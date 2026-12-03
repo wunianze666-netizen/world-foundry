@@ -2,6 +2,8 @@
 
 A one-line brief becomes a playable micro-world with a version history and executable feedback.
 
+[Open the hosted workshop](https://world-foundry.xingma-python-lab.workers.dev)
+
 ## Implementation handoff
 
 The UI uses the types in `src/contract.ts`. The engine exports `exhibits: Exhibit[]` from
