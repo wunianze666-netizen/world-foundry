@@ -159,8 +159,8 @@ const controlSchemaProps = {
 
 const narrativeSchemaProps = {
   threshold: numberSchema,
-  title: stringSchema,
-  detail: stringSchema,
+  title: { type: 'string', minLength: 1, maxLength: 48 },
+  detail: { type: 'string', minLength: 1, maxLength: 140 },
   tone: { type: 'string', enum: [...ALLOWED_TONES] },
 }
 
@@ -591,8 +591,11 @@ function validateLayer(
   }
   // A state-bound opacity overrides the base value. A lamp may start dark
   // and still become visibly active as its independently checked effect runs.
+  // In reveal mode the threshold owns the hidden state. A zero written by
+  // the model means initially hidden, so it must be fully painted once revealed.
+  const baseOpacity = raw.effect === 'reveal' && raw.opacity === 0 ? 1 : raw.opacity
   const minOpacity = raw.effect === 'opacity' ? 0 : 0.05
-  if (!isFiniteNumber(raw.opacity) || raw.opacity < minOpacity || raw.opacity > 1) {
+  if (!isFiniteNumber(baseOpacity) || baseOpacity < minOpacity || baseOpacity > 1) {
     issues.push({ path: `${lp}.opacity`, message: `opacity 必须在 ${minOpacity}..1 之间` })
   }
   if (!isInEnum<NodeGlow>(raw.glow, ALLOWED_GLOWS)) {
@@ -791,7 +794,7 @@ function validateLayer(
     height: roundNum(height),
     fill,
     stroke,
-    opacity: roundNum(raw.opacity as number, 3),
+    opacity: roundNum(baseOpacity as number, 3),
     glow: raw.glow as NodeGlow,
     motion: raw.motion as NodeMotion,
     text,

@@ -205,7 +205,7 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
    - toggle（状态开关）：固定 min:0, max:1, step:1，initial 只能是 0（关）或 1（开）；lowLabel 为关闭文案，highLabel 为开启文案。
    - unit 为单位（如 "%"、"次" 或空字符串 ""）。
 3. 叙事 narratives（2..4 条）：
-   - 每项含 threshold (0..1)、title、detail、tone (${ALLOWED_TONES.join('/')})。
+   - 每项含 threshold (0..1)、非空短标题 title、非空一句话描述 detail、tone (${ALLOWED_TONES.join('/')})。
    - 至少包含 2 个不同的 threshold（例如 0、0.45、0.85），且至少 1 条 threshold > 0。
 4. 视觉图层 layers（6..14 个，按从后到前绘制顺序原创构图）：
    - id：字母开头的唯一英文标识（如 "sky-bg", "moon-disc", "lantern-1"）。
@@ -220,7 +220,7 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
      * "shiftY"：effectFrom/effectTo ∈ [-240, 240] 且差值 >= 8。
      * "rotate"：effectFrom/effectTo ∈ [-360, 360] 且差值 >= 8（自动绕图元中心旋转）。
      * "scale"：effectFrom/effectTo ∈ [0.25, 2.5] 且差值 >= 0.1（自动绕图元中心缩放）。
-     * "reveal"：progress >= threshold 时显露，threshold ∈ [0.05, 1]。
+     * "reveal"：progress >= threshold 时显露，threshold ∈ [0.05, 1]。显露后应完全可见时将 opacity 设为 1。
      * "hide"：progress <= threshold 时可见、超过时隐藏，threshold ∈ [0, 0.95]。
      * "tint"：progress >= threshold 时切换为 activeFill，threshold ∈ [0.05, 1]，activeFill 必须是与基础色不同的 #RRGGBB。
      * 其他未使用的参数字段填 0 或 "" 即可。`

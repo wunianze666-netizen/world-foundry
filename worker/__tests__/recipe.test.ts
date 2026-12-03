@@ -818,6 +818,18 @@ describe('Flat WorldRecipe Schema & Deterministic Compiler', () => {
     expect(verifyWorld(result.spec).ok).toBe(true)
   })
 
+  it('shows a threshold-revealed lamp even when a recipe encodes its initial darkness as zero opacity', () => {
+    const recipe = structuredClone(rainDrumButtonRecipe)
+    const lamp = recipe.layers.find(layer => layer.effect === 'reveal')
+    if (!lamp) throw new Error('Expected a reveal layer')
+    lamp.opacity = 0
+    const result = compileRecipeToWorldSpec(recipe)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.spec.nodes.find(node => node.id === lamp.id)?.opacity).toBe(1)
+    expect(verifyWorld(result.spec).ok).toBe(true)
+  })
+
   it('compiles a button threshold-cycle recipe with consistent actionId/rules and passes full honest verifyWorld', () => {
     const compiled = compileRecipeToWorldSpec(rainDrumButtonRecipe)
     expect(compiled.ok).toBe(true)
