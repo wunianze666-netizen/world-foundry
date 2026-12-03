@@ -200,7 +200,7 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
    - atmosphere 属于 [${ALLOWED_ATMOSPHERES.join(', ')}]。
    - palette 包含 7 个 #RRGGBB 十六进制色值：skyTop, skyBottom, surface, accent, accentSoft, ink, panel。
 2. 主控件 control（根据创意自由选择 ${ALLOWED_RECIPE_CONTROL_KINDS.join(' / ')}，所有动效由同一归一化进度 progress ∈ [0, 1] 驱动）：
-   - slider（连续滑块）：min < max，step > 0 且 (max - min) 能被 step 整除（如 min:0, max:100, step:5, initial:30），initial 在 [min, max] 内；lowLabel/highLabel 为两端文字。
+   - slider（连续滑块）：只生成一个主滑块，一切图层效果由该滑块驱动。min < max，step > 0 且 (max - min) 能被 step 整除（如 min:0, max:100, step:5, initial:30），initial 在 [min, max] 内；lowLabel/highLabel 为两端文字。
    - button（计数阈值循环）：min < max，step > 0，总步数 (max - min)/step 为 ${RECIPE_LIMITS.minButtonSteps}..${RECIPE_LIMITS.maxButtonSteps} 的整数（如 min:0, max:3, step:1, initial:0 表示按 3 次依次触发、第 4 次归零循环）；initial 在步进格点上。
    - toggle（状态开关）：固定 min:0, max:1, step:1，initial 只能是 0（关）或 1（开）；lowLabel 为关闭文案，highLabel 为开启文案。
    - unit 为单位（如 "%"、"次" 或空字符串 ""）。
@@ -212,7 +212,7 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
    - shape：${ALLOWED_RECIPE_SHAPES.join(', ')}。
    - 坐标与尺寸：x, y 为左上角（text 为锚点中心，line 为起点）；所有面积图元的 width、height 必须 >= 4 且落在舞台可见区内；line 用 (width, height) 表示相对偏移且长度 >= 8；text 用 height 表示字号 (10..40) 且 text 必填（非 text 图层 text 填 ""）。
    - fill：#RRGGBB、内置渐变 "url(#grad-sky)" / "url(#grad-surface)" / "url(#grad-accent)" / "url(#grad-glow)" 或 "none"（text 必须用 #RRGGBB）；stroke 填 ""、"none" 或 #RRGGBB；fill 与 stroke 不可同时不可见。
-   - opacity 在 0.05..1；glow 属于 [${ALLOWED_GLOWS.join(', ')}]；motion 属于 [${ALLOWED_MOTIONS.join(', ')}]。
+   - opacity 在 0.05..1；使用 opacity 动效时图元可从 0 开始；glow 属于 [${ALLOWED_GLOWS.join(', ')}]；motion 属于 [${ALLOWED_MOTIONS.join(', ')}]。
    - 语义效果 effect（属于 [${ALLOWED_RECIPE_EFFECTS.join(', ')}]）：
      * 至少 4 个非文字图元（底限 ${RECIPE_LIMITS.minActiveVisualLayers} 个）使用非 "none" 的 effect，形成丰富多层次联动！
      * "opacity"：effectFrom/effectTo ∈ [0, 1] 且差值 >= 0.15。

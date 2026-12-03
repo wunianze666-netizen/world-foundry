@@ -805,6 +805,19 @@ describe('Flat WorldRecipe Schema & Deterministic Compiler', () => {
     expect(lowSnap.narrative.title).not.toBe(highSnap.narrative.title)
   })
 
+  it('allows a state-bound light to start fully dark while still verifying the scene', () => {
+    const recipe = structuredClone(observatorySliderRecipe)
+    const light = recipe.layers.find(layer => layer.effect === 'opacity')
+    if (!light) throw new Error('Expected a bound light')
+    light.opacity = 0
+    light.effectFrom = 0
+    light.effectTo = 1
+    const result = compileRecipeToWorldSpec(recipe)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(verifyWorld(result.spec).ok).toBe(true)
+  })
+
   it('compiles a button threshold-cycle recipe with consistent actionId/rules and passes full honest verifyWorld', () => {
     const compiled = compileRecipeToWorldSpec(rainDrumButtonRecipe)
     expect(compiled.ok).toBe(true)
@@ -1093,6 +1106,7 @@ describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)',
     expect(failedVerify.data.project.activeVersionId).toBeNull()
     expect(failedVerify.data.project.versions).toHaveLength(1)
     expect(failedVerify.data.project.versions[0].checks[0].passed).toBe(false)
+    expect(failedVerify.data.project.versions[0].checks[0].detail).toContain('control.initial')
 
     // repair call must use RECIPE_SCHEMA and include recipe validation details & previous recipe
     const repairRes = await apiJson<{ project: Project }>(env, `/api/projects/${pid}/step`, {

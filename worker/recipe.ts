@@ -589,8 +589,11 @@ function validateLayer(
   if (strokeRaw === undefined || (strokeRaw !== '' && !isAllowedPaint(strokeRaw))) {
     issues.push({ path: `${lp}.stroke`, message: 'stroke 必须为空字符串、none、#RRGGBB 或内置渐变' })
   }
-  if (!isFiniteNumber(raw.opacity) || raw.opacity < 0.05 || raw.opacity > 1) {
-    issues.push({ path: `${lp}.opacity`, message: 'opacity 必须在 0.05..1 之间' })
+  // A state-bound opacity overrides the base value. A lamp may start dark
+  // and still become visibly active as its independently checked effect runs.
+  const minOpacity = raw.effect === 'opacity' ? 0 : 0.05
+  if (!isFiniteNumber(raw.opacity) || raw.opacity < minOpacity || raw.opacity > 1) {
+    issues.push({ path: `${lp}.opacity`, message: `opacity 必须在 ${minOpacity}..1 之间` })
   }
   if (!isInEnum<NodeGlow>(raw.glow, ALLOWED_GLOWS)) {
     issues.push({ path: `${lp}.glow`, message: 'glow 不在允许白名单内' })

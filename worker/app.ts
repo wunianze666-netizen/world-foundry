@@ -301,6 +301,15 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
       const plan = parseOptionalJson<WorldPlan>(row.plan_json)
       const draft = parseOptionalJson<unknown>(row.draft_spec_json)
       const result = verifyWorld(draft)
+      const payload = draft as Record<string, unknown> | null
+      const adaptationError = [payload?._recipeError, payload?._parseError]
+        .find((detail): detail is string => typeof detail === 'string' && detail.length > 0)
+      const feedback = !result.ok && adaptationError ? adaptationError.slice(0, 520) : null
+      const checks = feedback
+        ? result.checks.map(check => check.id === 'schema-allowlist'
+            ? { ...check, label: '模型输出格式校验（服务端）', detail: feedback }
+            : check)
+        : result.checks
       const title =
         result.spec?.title ??
         (typeof (draft as Record<string, unknown> | null)?.title === 'string'
@@ -316,11 +325,11 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
         summary,
         spec: result.spec ?? draft ?? {},
         html: result.ok ? result.html : '',
-        checks: result.checks,
+        checks,
         passed: result.ok,
         model: row.draft_model,
         repairReason: row.pending_repair_reason,
-        summaryLine: result.summary,
+        summaryLine: feedback ? `模型输出未通过校验：${feedback}` : result.summary,
       })
     } else if (stage === 'repair') {
       if (row.repair_attempts >= 1) {
