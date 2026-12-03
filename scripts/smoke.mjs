@@ -1,4 +1,5 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 
 const baseUrl = new URL(process.env.FOUNDRY_URL ?? 'http://127.0.0.1:8787')
 const live = process.argv.includes('--live')
@@ -84,6 +85,14 @@ if (!live) {
 
   project = await finish(project)
   const active = activeVersion(project)
+  const primary = active.spec?.controls?.find(control => control.primary)
+  if (process.env.FOUNDRY_EXPECT_CONTROL) {
+    assert.equal(primary?.kind, process.env.FOUNDRY_EXPECT_CONTROL, 'Unexpected generated interaction')
+  }
+  if (process.env.FOUNDRY_ARTIFACT_PATH) {
+    await writeFile(process.env.FOUNDRY_ARTIFACT_PATH, active.html, { flag: 'wx' })
+  }
+  console.log(`Verified world: ${active.title} (${primary?.kind ?? 'unknown'}), ${active.checks.length} checks`)
   assert.ok(project.events.length >= 3)
   const reloaded = await request(projectPath)
   assert.equal(reloaded.status, 200)
