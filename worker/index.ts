@@ -2,11 +2,16 @@ import { handleApiRequest } from './app'
 import type { Env, WorkerExecutionContext } from './types'
 
 export default {
-  async fetch(request: Request, env: Env, _ctx: WorkerExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: WorkerExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       try {
-        return await handleApiRequest(request, env)
+        const response = handleApiRequest(request, env)
+        if (request.method === 'POST' && url.pathname.endsWith('/step')) {
+          // Keep finishing the acknowledged stage if the browser reloads.
+          ctx.waitUntil(response.then(() => {}, () => {}))
+        }
+        return await response
       } catch {
         return new Response(JSON.stringify({ error: '服务暂时不可用，请稍后重试。' }), {
           status: 500,
