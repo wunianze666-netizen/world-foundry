@@ -48,3 +48,16 @@ After deployment, set FOUNDRY_URL to the release URL and run `npm run smoke`.
 Use `npm run smoke -- --live --revisions` to exercise generation and verify that
 restoring a prior approved version survives a fresh request. That check uses the
 configured provider's inference quota.
+
+## Run the workshop locally
+
+```powershell
+npm ci
+npm run build
+npx wrangler d1 migrations apply world-foundry --local
+npm run dev:worker
+```
+
+Open http://127.0.0.1:8787. Both exhibits run with the offline configuration.
+The same Worker serves the built interface and its API. Hosted generation uses the
+production AI binding and enforces project, session, network, and daily limits.

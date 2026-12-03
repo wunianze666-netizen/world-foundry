@@ -1,4 +1,4 @@
-import type { Check } from '../src/contract'
+import { MAX_PROMPT_LEN, MIN_PROMPT_LEN, type Check } from '../src/contract'
 import type { WorldPlan } from '../src/engine/schema'
 import { verifyWorld } from '../src/engine/verify'
 import {
@@ -36,8 +36,6 @@ import { checkModelQuotaAvailable, consumeCreationQuota, consumeModelQuota, cons
 import type { Env } from './types'
 
 const MAX_BODY_BYTES = 16_384
-const MIN_PROMPT_LEN = 4
-const MAX_PROMPT_LEN = 400
 const PROJECT_ID_RE = /^proj_[a-f0-9]{8,32}$/
 const VERSION_ID_RE = /^ver_[a-f0-9]{8,32}$/
 
@@ -223,6 +221,10 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
   let row = await getProjectRowForOwner(env.DB, projectId, ownerId)
   if (!row) {
     return errorResponse('未找到该项目或无权访问。', 404)
+  }
+
+  if (row.status === 'running' && bodyResult.data.prompt !== undefined) {
+    return errorResponse('作品正在生成，请等待本轮完成再提交修改。', 409)
   }
 
   const stepQuota = await consumeStepQuota(env.DB, env, ownerId)

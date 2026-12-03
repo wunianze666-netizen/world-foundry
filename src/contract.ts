@@ -1,4 +1,7 @@
-﻿export type Stage = 'plan' | 'build' | 'verify' | 'repair' | 'save'
+export const MIN_PROMPT_LEN = 4
+export const MAX_PROMPT_LEN = 400
+
+export type Stage = 'plan' | 'build' | 'verify' | 'repair' | 'save'
 export type ProjectStatus = 'running' | 'ready' | 'failed'
 
 export interface Check {
@@ -30,6 +33,7 @@ export interface WorldVersion {
 export interface Project {
   id: string
   prompt: string
+  activePrompt?: string
   status: ProjectStatus
   activeVersionId: string | null
   versions: WorldVersion[]

@@ -1,0 +1,227 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '../client'
+import type { Project } from '../contract'
+import { driveProject, isAbortError, isConflict, statusOf } from './runLoop'
+
+const STORAGE_KEY = 'world-foundry:last-project-id'
+
+export type Activity = 'load' | 'create' | 'revise' | 'drive' | 'restore'
+
+type Action =
+  | { kind: 'load'; id: string }
+  | { kind: 'create'; prompt: string }
+  | { kind: 'revise'; prompt: string }
+  | { kind: 'drive' }
+  | { kind: 'restore'; versionId: string }
+
+export interface FoundryError {
+  message: string
+  retry: Action | null
+}
+
+/** `null` = unknown (health unreachable); generation attempts are still allowed and will report errors. */
+export type Generation = boolean | null
+
+function remember(id: string): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, id)
+  } catch {
+    /* storage unavailable: resume simply won't work */
+  }
+}
+
+function recall(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+function forget(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+function messageOf(error: unknown): string {
+  if (error instanceof TypeError) return '网络连接中断，请检查网络后重试。'
+  if (error instanceof Error && error.message) return error.message
+  return '发生未知错误，请重试。'
+}
+
+export interface Foundry {
+  project: Project | null
+  busy: boolean
+  booting: boolean
+  activity: Activity | null
+  error: FoundryError | null
+  notice: string | null
+  generation: Generation
+  healthChecked: boolean
+  /** Project is still `running` server-side but no loop is active (step cap reached or error). */
+  stalled: boolean
+  create(prompt: string): void
+  revise(prompt: string): void
+  resume(): void
+  restore(versionId: string): void
+  retry(): void
+  dismissError(): void
+  dismissNotice(): void
+}
+
+export function useFoundry(): Foundry {
+  const [project, setProject] = useState<Project | null>(null)
+  const [activity, setActivity] = useState<Activity | null>(null)
+  const [booting, setBooting] = useState(true)
+  const [error, setError] = useState<FoundryError | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [generation, setGeneration] = useState<Generation>(null)
+  const [healthChecked, setHealthChecked] = useState(false)
+
+  const controllerRef = useRef<AbortController | null>(null)
+  const projectRef = useRef<Project | null>(null)
+
+  const accept = useCallback((next: Project) => {
+    projectRef.current = next
+    setProject(next)
+    remember(next.id)
+  }, [])
+
+  const perform = useCallback(
+    async (action: Action) => {
+      controllerRef.current?.abort()
+      const controller = new AbortController()
+      controllerRef.current = controller
+      const { signal } = controller
+
+      setError(null)
+      setNotice(null)
+      setActivity(action.kind)
+      if (action.kind !== 'load') setBooting(false)
+
+      // Once the server has accepted a create/revise, retrying must never resubmit it.
+      let accepted = false
+
+      try {
+        let next: Project
+        const currentId = projectRef.current?.id
+
+        switch (action.kind) {
+          case 'load': {
+            try {
+              next = await api.load(action.id, signal)
+            } catch (loadError) {
+              const status = statusOf(loadError)
+              if (status === 401 || status === 403 || status === 404) {
+                // Cookie expired or project no longer owned: start fresh, silently.
+                forget()
+                return
+              }
+              throw loadError
+            }
+            break
+          }
+          case 'create':
+            next = await api.create(action.prompt, signal)
+            break
+          case 'revise': {
+            if (!currentId) throw new Error('还没有可修改的作品，请先铸造一个新世界。')
+            try {
+              next = await api.revise(currentId, action.prompt, signal)
+            } catch (reviseError) {
+              if (!isConflict(reviseError)) throw reviseError
+              next = await api.load(currentId, signal)
+              if (next.status !== 'running') throw reviseError
+              setNotice('上一轮铸造仍在进行，已接续它；完成后可再提交修改。')
+            }
+            break
+          }
+          case 'drive': {
+            if (!currentId) return
+            next = await api.load(currentId, signal)
+            break
+          }
+          case 'restore': {
+            if (!currentId) return
+            next = await api.restore(currentId, action.versionId, signal)
+            break
+          }
+        }
+
+        accepted = true
+        accept(next)
+
+        if (next.status === 'running') {
+          setActivity('drive')
+          const outcome = await driveProject(api, next, { signal, onProject: accept })
+          if (outcome.kind === 'paused') {
+            setNotice(`已连续推进 ${outcome.steps} 个阶段仍未完成，可点击“继续铸造”接着推进。`)
+          }
+        }
+      } catch (caught) {
+        if (signal.aborted || isAbortError(caught)) return
+        const retry: Action | null = accepted || action.kind === 'drive' ? { kind: 'drive' } : action
+        setError({ message: messageOf(caught), retry })
+      } finally {
+        if (controllerRef.current === controller) {
+          controllerRef.current = null
+          setActivity(null)
+          if (action.kind === 'load') setBooting(false)
+        }
+      }
+    },
+    [accept],
+  )
+
+  // Health probe: failure never blocks the two built-in exhibits.
+  useEffect(() => {
+    const controller = new AbortController()
+    api
+      .health(controller.signal)
+      .then((health) => setGeneration(health.generation))
+      .catch(() => {
+        if (!controller.signal.aborted) setGeneration(null)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setHealthChecked(true)
+      })
+    return () => controller.abort()
+  }, [])
+
+  // Resume the latest project (ownership enforced by the server's signed cookie).
+  useEffect(() => {
+    const id = recall()
+    if (id) void perform({ kind: 'load', id })
+    else setBooting(false)
+    return () => {
+      controllerRef.current?.abort()
+      controllerRef.current = null
+    }
+  }, [perform])
+
+  const busy = activity !== null
+
+  return {
+    project,
+    busy,
+    booting,
+    activity,
+    error,
+    notice,
+    generation,
+    healthChecked,
+    stalled: !busy && project?.status === 'running',
+    create: (prompt) => void perform({ kind: 'create', prompt }),
+    revise: (prompt) => void perform({ kind: 'revise', prompt }),
+    resume: () => void perform({ kind: 'drive' }),
+    restore: (versionId) => void perform({ kind: 'restore', versionId }),
+    retry: () => {
+      if (error?.retry) void perform(error.retry)
+    },
+    dismissError: () => setError(null),
+    dismissNotice: () => setNotice(null),
+  }
+}

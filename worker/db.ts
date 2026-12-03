@@ -83,6 +83,7 @@ export async function hydrateProject(db: D1Database, row: ProjectRow): Promise<P
   return {
     id: row.id,
     prompt: row.prompt,
+    activePrompt: row.active_prompt,
     status: row.status,
     activeVersionId: row.active_version_id,
     versions,

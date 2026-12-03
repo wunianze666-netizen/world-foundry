@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev:worker": "wrangler dev --ip 127.0.0.1",
-    "deploy": "npm run build && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy --env production",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
