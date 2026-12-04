@@ -12,6 +12,7 @@ export type MissionAction =
   | { type: 'value'; value: number }
   | { type: 'action' }
   | { type: 'hotspot' }
+  | { type: 'hint' }
 
 export interface MissionState {
   readonly stage: MissionStage
@@ -25,12 +26,14 @@ export interface MissionState {
   readonly compassRetrieved: boolean
   readonly signalsSent: number
   readonly feedback: string
+  readonly route: number
 }
 
 export interface MissionView {
   headline: string
   instruction: string
   feedback: string
+  note?: string
   chapter: number
   total: number
   mode: MissionMode
@@ -52,67 +55,68 @@ const EXTREME_LOW_TIDE_MAX = 0.8
 const BEARING_RANGE = { min: 0, max: 355, step: 5, initial: 180 } as const
 const BEARING_TOLERANCE = 5
 
+const SIGNAL_RANGE = { min: 100, max: 900, step: 50, initial: 100 } as const
+
 interface BearingTarget {
   readonly name: string
   readonly target: number
-  readonly landmark: string
-  readonly clueNote: string
 }
-
-const BEARING_TARGETS: readonly BearingTarget[] = [
-  {
-    name: '新月基准',
-    target: 65,
-    landmark: '东北东弯月',
-    clueNote: '065° 新月基准',
-  },
-  {
-    name: '外礁航道',
-    target: 220,
-    landmark: '西南外礁涌道',
-    clueNote: '220° 外礁航道',
-  },
-  {
-    name: '西北远崖',
-    target: 315,
-    landmark: '西北玄武岩海岬',
-    clueNote: '315° 西北远崖',
-  },
-] as const
-
-const SIGNAL_RANGE = { min: 100, max: 900, step: 50, initial: 100 } as const
 
 interface SignalPulseTarget {
   readonly name: string
+  readonly ring: string
   readonly target: number
-  readonly hint: string
 }
 
-const SIGNAL_TARGETS: readonly SignalPulseTarget[] = [
+interface MissionRoute {
+  readonly bearings: readonly [BearingTarget, BearingTarget, BearingTarget]
+  readonly signals: readonly [SignalPulseTarget, SignalPulseTarget, SignalPulseTarget]
+}
+
+const ROUTES: readonly [MissionRoute, MissionRoute] = [
   {
-    name: '起芒破雾',
-    target: 300,
-    hint: '按罗盘内环「起芒」刻度，将光强调至 300 lm 后点击发射第一段破雾光脉。',
+    bearings: [
+      { name: '弯月', target: 65 },
+      { name: '外礁', target: 220 },
+      { name: '远崖', target: 315 },
+    ],
+    signals: [
+      { name: '起芒', ring: '内环', target: 300 },
+      { name: '满辉', ring: '中环', target: 750 },
+      { name: '收稳', ring: '外环', target: 500 },
+    ],
   },
   {
-    name: '满辉主闪',
-    target: 750,
-    hint: '按罗盘中环「满辉」刻度（较首段 300 lm 增幅 +450 lm），将光强调至 750 lm 后点击发射。',
-  },
-  {
-    name: '收稳归航',
-    target: 500,
-    hint: '按罗盘外环「收稳」刻度，将光强回调至 500 lm 后点击发射第三段归航光脉。',
+    bearings: [
+      { name: '东屿', target: 40 },
+      { name: '南岬', target: 140 },
+      { name: '西湾', target: 285 },
+    ],
+    signals: [
+      { name: '初光', ring: '内环', target: 250 },
+      { name: '稳照', ring: '中环', target: 600 },
+      { name: '长明', ring: '外环', target: 850 },
+    ],
   },
 ] as const
 
 // Normalized coordinates in the LEFT half (768x1024 portrait) of public/exhibit-covers.webp
 const HOTSPOTS = {
-  starfish: { x: 0.63, y: 0.75, label: '勘察潮池海星' },
-  telescope: { x: 0.53, y: 0.15, label: '触发穹顶黄铜主镜' },
+  starfish: { x: 0.63, y: 0.75, label: '查看海星潮池' },
+  telescope: { x: 0.53, y: 0.15, label: '折射主镜光柱' },
   compass: { x: 0.48, y: 0.84, label: '拾取黄铜罗盘' },
-  lantern: { x: 0.41, y: 0.27, label: '点亮观星台总信号' },
+  lantern: { x: 0.41, y: 0.27, label: '点亮总信号' },
 } as const satisfies Record<string, MissionHotspot>
+
+function normalizeRouteIndex(route: number): number {
+  if (!Number.isFinite(route)) return 0
+  const idx = Math.trunc(route) % ROUTES.length
+  return idx < 0 ? idx + ROUTES.length : idx
+}
+
+function getRoute(state: MissionState): MissionRoute {
+  return ROUTES[normalizeRouteIndex(state.route)]
+}
 
 function snapToStep(raw: number, min: number, max: number, step: number, decimals: number): number | null {
   if (!Number.isFinite(raw)) return null
@@ -132,18 +136,28 @@ function formatBearing(degrees: number): string {
   return `${String(degrees).padStart(3, '0')}°`
 }
 
+function formatBearingNote(route: MissionRoute): string {
+  const entries = route.bearings.map((item) => `${item.name} ${formatBearing(item.target)}`)
+  return `石壁刻痕：${entries.join(' · ')}`
+}
+
+function formatSignalNote(route: MissionRoute): string {
+  const entries = route.signals.map((item) => `${item.name} ${item.target} lm`)
+  return `罗盘刻盘：${entries.join(' · ')}`
+}
+
 function compassDirection(degrees: number): string {
-  const sectors = ['正北 (N)', '东北 (NE)', '正东 (E)', '东南 (SE)', '正南 (S)', '西南 (SW)', '正西 (W)', '西北 (NW)']
+  const sectors = ['正北', '东北', '正东', '东南', '正南', '西南', '正西', '西北']
   const index = Math.round((((degrees % 360) + 360) % 360) / 45) % 8
   return sectors[index]
 }
 
 function tideZoneLabel(meters: number): string {
-  if (meters >= 3.4) return '满潮漫堤'
-  if (meters > TIDEPOOL_WINDOW.max) return '初退岩阶'
-  if (meters >= TIDEPOOL_WINDOW.min) return '中退潮池'
-  if (meters > EXTREME_LOW_TIDE_MAX) return '浅滩退水'
-  return '极枯露礁'
+  if (meters >= 3.4) return '满潮'
+  if (meters > TIDEPOOL_WINDOW.max) return '初退'
+  if (meters >= TIDEPOOL_WINDOW.min) return '潮池露头'
+  if (meters > EXTREME_LOW_TIDE_MAX) return '浅滩'
+  return '极枯'
 }
 
 function signalToneLabel(lumens: number): string {
@@ -167,70 +181,70 @@ function isBearingAligned(current: number, target: number): boolean {
 
 function tidepoolValueFeedback(tide: number, clueFound: boolean): string {
   if (clueFound) {
-    return `当前潮高 ${formatTide(tide)}；你已记下潮池刻痕（065° / 220° / 315°），可直接登上青铜穹顶。`
+    return '刻痕已经记好了，直接登上穹顶就行。'
   }
   if (tide > TIDEPOOL_WINDOW.max) {
     return tide >= 3.4
-      ? `海水正处于 ${formatTide(tide)} 满潮位，阶梯状玄武岩潮池被浪花浸没，请继续调低潮高。`
-      : `潮高降至 ${formatTide(tide)}，上层石阶已露湿痕，但右下海星潮池仍在浪下，再退至 2.4 m 以下即可探池。`
+      ? '海水还漫着石阶，再往下退。'
+      : '石阶露头了，潮池还在浪下，继续退到 2.4 m 以下。'
   }
   if (tide < TIDEPOOL_WINDOW.min) {
-    return `潮高 ${formatTide(tide)} 已退过中层潮池，池水抽干后海藻遮住了石壁刻痕；请回调至 1.6 m–2.4 m。`
+    return '退过头了，海藻遮住了池壁，回调到 1.6–2.4 m。'
   }
-  return `潮高 ${formatTide(tide)} 正好蓄住一汪清澈中退潮池，朱红海星已在右下玄武岩池底清晰显露！`
+  return '水位刚好，右下的海星潮池露出来了。'
 }
 
-function bearingValueFeedback(bearing: number, bearingsLocked: number): string {
-  if (bearingsLocked >= BEARING_TARGETS.length) {
-    return `三向方位均已锁定（当前主镜 ${formatBearing(bearing)}），点击穹顶黄铜主镜即可向下折射导引光柱。`
+function bearingValueFeedback(bearing: number, bearingsLocked: number, route: MissionRoute): string {
+  if (bearingsLocked >= route.bearings.length) {
+    return '三处方位都锁好了，直接点顶部主镜打光。'
   }
-  const target = BEARING_TARGETS[bearingsLocked]
+  const target = route.bearings[bearingsLocked]
   const diff = target.target - bearing
   const absDiff = Math.abs(diff)
   if (absDiff <= BEARING_TOLERANCE) {
-    return `主镜读数 ${formatBearing(bearing)}，已精准套住「${target.name}」（目标 ${formatBearing(target.target)}），点击按钮锁定！`
+    return `镜筒对稳「${target.name}」了，现在可以锁定。`
   }
-  const direction = diff > 0 ? '向右调高' : '向左调低'
+  const direction = diff > 0 ? '往右调高' : '往左调低'
   if (absDiff <= 25) {
-    return `很接近「${target.name}」了！当前 ${formatBearing(bearing)}，只需再${direction}约 ${absDiff}° 至 ${formatBearing(target.target)} 附近。`
+    return `离「${target.name}」很近了，再${direction}一点。`
   }
-  return `当前主镜指向 ${formatBearing(bearing)}（${compassDirection(bearing)}），请${direction}至 ${formatBearing(target.target)} 附近以对准${target.landmark}。`
+  return `当前指向${compassDirection(bearing)}，${direction}找「${target.name}」。`
 }
 
 function compassTideValueFeedback(tide: number, compassRetrieved: boolean): string {
   if (compassRetrieved) {
-    return `当前潮高 ${formatTide(tide)}；黄铜罗盘已安全收好，可随时返回观星台点亮信号。`
+    return '罗盘已经收好了，回灯室去发信号吧。'
   }
   if (tide > TIDEPOOL_WINDOW.max) {
-    return `海面尚在 ${formatTide(tide)} 高位，穹顶导引光柱正落于水下深礁；请将潮高持续退至 0.8 m 及以下。`
+    return '水位还高，光柱落在水下，继续往下退。'
   }
   if (tide > EXTREME_LOW_TIDE_MAX) {
-    return `当前潮高 ${formatTide(tide)}，已越过海星潮池，但最前方的底层暗槽仍在浪下，请继续退至 0.8 m 以下。`
+    return '已退过海星池，底层暗槽还在浪下，再退到 0.8 m 以下。'
   }
-  return `潮高退至 ${formatTide(tide)} 极枯露礁！穹顶光柱正照在最底层玄武岩暗槽的黄铜罗盘上。`
+  return '退到极枯了，光柱正照着槽里的黄铜罗盘。'
 }
 
-function signalValueFeedback(signal: number, signalsSent: number): string {
-  if (signalsSent >= SIGNAL_TARGETS.length) {
-    return `三段光脉均已蓄能完毕（当前 ${signal} lm），点击观星台暖光拱窗即可向全湾发出信号。`
+function signalValueFeedback(signal: number, signalsSent: number, route: MissionRoute): string {
+  if (signalsSent >= route.signals.length) {
+    return '三段光都齐了，直接点塔身暖窗发总信号。'
   }
-  const pulse = SIGNAL_TARGETS[signalsSent]
+  const pulse = route.signals[signalsSent]
   const diff = pulse.target - signal
   if (diff === 0) {
-    return `光强 ${signal} lm 与「${pulse.name}」刻度完全契合，点击按钮发射第 ${signalsSent + 1}/3 段光脉！`
+    return `亮度刚好压在「${pulse.name}」刻度上，可以发射。`
   }
   const absDiff = Math.abs(diff)
   if (diff > 0) {
     return absDiff === SIGNAL_RANGE.step
-      ? `当前 ${signal} lm 仅差一格（再调高 ${SIGNAL_RANGE.step} lm 即达 ${pulse.target} lm）。`
-      : `当前光强 ${signal} lm 偏暗，尚难穿透外海夜雾，请调高至 ${pulse.target} lm。`
+      ? `只差一格，再调高一格就到「${pulse.name}」。`
+      : `当前 ${signal} lm 偏暗，再往高处推。`
   }
   return absDiff === SIGNAL_RANGE.step
-    ? `当前 ${signal} lm 略亮一格（再调低 ${SIGNAL_RANGE.step} lm 即达 ${pulse.target} lm）。`
-    : `当前光强 ${signal} lm 过炽，会在海雾中炫光散射，请回调至 ${pulse.target} lm。`
+    ? `高了一格，回调一格就到「${pulse.name}」。`
+    : `当前 ${signal} lm 偏亮，往低处回调。`
 }
 
-export function newMission(): MissionState {
+function createMissionForRoute(route: number): MissionState {
   return {
     stage: 'start',
     chapter: 0,
@@ -242,8 +256,13 @@ export function newMission(): MissionState {
     bearingsLocked: 0,
     compassRetrieved: false,
     signalsSent: 0,
-    feedback: '夜雾正涌向玄武岩观星台，返航小舟等待着精准的潮汐灯标信号。',
+    feedback: '',
+    route: normalizeRouteIndex(route),
   }
+}
+
+export function newMission(): MissionState {
+  return createMissionForRoute(0)
 }
 
 export function missionReducer(state: MissionState, action: MissionAction): MissionState {
@@ -254,15 +273,19 @@ export function missionReducer(state: MissionState, action: MissionAction): Miss
       return handleAction(state)
     case 'hotspot':
       return handleHotspot(state)
+    case 'hint':
+      return handleHint(state)
   }
 }
 
 function handleValue(state: MissionState, rawValue: number): MissionState {
+  const route = getRoute(state)
+
   switch (state.stage) {
     case 'start':
       return {
         ...state,
-        feedback: '请先点击「开始观星台值守」登上玄武岩栈道，再调节潮汐水位。',
+        feedback: '先点下方开始值守，再调潮位。',
       }
 
     case 'tidepool': {
@@ -270,7 +293,7 @@ function handleValue(state: MissionState, rawValue: number): MissionState {
       if (nextTide === null) {
         return {
           ...state,
-          feedback: `潮位读数无效，保持当前潮高 ${formatTide(state.tide)}。`,
+          feedback: `潮位没变动，仍停在 ${formatTide(state.tide)}。`,
         }
       }
       return {
@@ -285,13 +308,13 @@ function handleValue(state: MissionState, rawValue: number): MissionState {
       if (nextBearing === null) {
         return {
           ...state,
-          feedback: `方位读数无效，主镜保持在 ${formatBearing(state.bearing)}。`,
+          feedback: `方位没变动，主镜仍指着 ${formatBearing(state.bearing)}。`,
         }
       }
       return {
         ...state,
         bearing: nextBearing,
-        feedback: bearingValueFeedback(nextBearing, state.bearingsLocked),
+        feedback: bearingValueFeedback(nextBearing, state.bearingsLocked, route),
       }
     }
 
@@ -300,7 +323,7 @@ function handleValue(state: MissionState, rawValue: number): MissionState {
       if (nextTide === null) {
         return {
           ...state,
-          feedback: `潮位读数无效，保持当前潮高 ${formatTide(state.tide)}。`,
+          feedback: `潮位没变动，仍停在 ${formatTide(state.tide)}。`,
         }
       }
       return {
@@ -315,25 +338,27 @@ function handleValue(state: MissionState, rawValue: number): MissionState {
       if (nextSignal === null) {
         return {
           ...state,
-          feedback: `光强读数无效，保持当前 ${state.signal} lm。`,
+          feedback: `亮度没变动，仍停在 ${state.signal} lm。`,
         }
       }
       return {
         ...state,
         signal: nextSignal,
-        feedback: signalValueFeedback(nextSignal, state.signalsSent),
+        feedback: signalValueFeedback(nextSignal, state.signalsSent, route),
       }
     }
 
     case 'complete':
       return {
         ...state,
-        feedback: '本次观星信号任务已圆满完成，点击下方按钮可重置并重新体验。',
+        feedback: '信号已经稳稳亮着了，点下方「再值一班」可以换刻痕重玩。',
       }
   }
 }
 
 function handleAction(state: MissionState): MissionState {
+  const route = getRoute(state)
+
   switch (state.stage) {
     case 'start':
       return {
@@ -341,7 +366,7 @@ function handleAction(state: MissionState): MissionState {
         stage: 'tidepool',
         chapter: 1,
         tide: TIDE_RANGE.initial,
-        feedback: '你踏上湿润的玄武岩栈道。当前正值 4.2 m 满潮，先调低潮高露出中退潮池吧。',
+        feedback: '',
       }
 
     case 'tidepool': {
@@ -351,7 +376,7 @@ function handleAction(state: MissionState): MissionState {
           stage: 'beacon',
           chapter: 2,
           bearing: BEARING_RANGE.initial,
-          feedback: '你沿着石阶登上青铜穹顶。请依潮池刻痕依次校准 065°、220°、315° 三个方位。',
+          feedback: '',
         }
       }
       if (!isInTidepoolWindow(state.tide)) {
@@ -362,39 +387,40 @@ function handleAction(state: MissionState): MissionState {
       }
       return {
         ...state,
-        feedback: `潮高 ${formatTide(state.tide)} 正好露出中退潮池，请先点击画面右下的「${HOTSPOTS.starfish.label}」热点读取岩壁刻痕。`,
+        feedback: `水位已经对了，先点画面右下的「${HOTSPOTS.starfish.label}」。`,
       }
     }
 
     case 'beacon': {
-      if (state.bearingsLocked >= BEARING_TARGETS.length) {
+      if (state.bearingsLocked >= route.bearings.length) {
         return {
           ...state,
-          feedback: `三向方位均已就位，请点击画面顶部的「${HOTSPOTS.telescope.label}」热点，将校准光柱投向礁底暗槽。`,
+          feedback: `三处都锁稳了，点画面顶部的「${HOTSPOTS.telescope.label}」。`,
         }
       }
-      const currentTarget = BEARING_TARGETS[state.bearingsLocked]
+      const currentTarget = route.bearings[state.bearingsLocked]
       if (!isBearingAligned(state.bearing, currentTarget.target)) {
         const diff = currentTarget.target - state.bearing
-        const direction = diff > 0 ? '向右调高' : '向左调低'
+        const direction = diff > 0 ? '往右调高' : '往左调低'
+        const keepNote = state.bearingsLocked > 0 ? `前 ${state.bearingsLocked} 处保留着；` : ''
         return {
           ...state,
-          feedback: `尚未对准「${currentTarget.name}」（当前 ${formatBearing(state.bearing)}，偏差 ${Math.abs(diff)}°）；请${direction}至 ${formatBearing(currentTarget.target)}（±${BEARING_TOLERANCE}°）再锁定。`,
+          feedback: `${keepNote}还没对上「${currentTarget.name}」（当前 ${formatBearing(state.bearing)}），${direction}再锁。`,
         }
       }
       const nextLocked = state.bearingsLocked + 1
-      if (nextLocked < BEARING_TARGETS.length) {
-        const nextTarget = BEARING_TARGETS[nextLocked]
+      if (nextLocked < route.bearings.length) {
+        const nextTarget = route.bearings[nextLocked]
         return {
           ...state,
           bearingsLocked: nextLocked,
-          feedback: `已锁定「${currentTarget.name}」(${nextLocked}/3)！下一目标：转至 ${formatBearing(nextTarget.target)} 对准${nextTarget.landmark}。`,
+          feedback: `「${currentTarget.name}」锁稳了（${nextLocked}/3），下一个找「${nextTarget.name}」。`,
         }
       }
       return {
         ...state,
         bearingsLocked: nextLocked,
-        feedback: `已锁定「${currentTarget.name}」(3/3)！青铜棱镜三向光路贯通，点击穹顶上的「${HOTSPOTS.telescope.label}」即可向下投射导引光柱。`,
+        feedback: `「${currentTarget.name}」锁稳了（3/3），主镜光路已经贯通。`,
       }
     }
 
@@ -405,7 +431,7 @@ function handleAction(state: MissionState): MissionState {
           stage: 'signal',
           chapter: 4,
           signal: SIGNAL_RANGE.initial,
-          feedback: '黄铜罗盘已嵌入灯室仪盘，三圈灯语刻度亮起：起芒 300 lm → 满辉 750 lm → 收稳 500 lm。',
+          feedback: '',
         }
       }
       if (!isAtExtremeLowTide(state.tide)) {
@@ -416,81 +442,83 @@ function handleAction(state: MissionState): MissionState {
       }
       return {
         ...state,
-        feedback: `极枯礁槽已显露（${formatTide(state.tide)}），请先点击画面下方的「${HOTSPOTS.compass.label}」热点拾取罗盘。`,
+        feedback: `暗槽已经露出，先点画面下方的「${HOTSPOTS.compass.label}」。`,
       }
     }
 
     case 'signal': {
-      if (state.signalsSent >= SIGNAL_TARGETS.length) {
+      if (state.signalsSent >= route.signals.length) {
         return {
           ...state,
-          feedback: `三段光脉已蓄能完毕，请点击观星台塔身拱窗上的「${HOTSPOTS.lantern.label}」热点发出总信号。`,
+          feedback: `三段光都齐了，点塔身暖窗上的「${HOTSPOTS.lantern.label}」。`,
         }
       }
-      const pulse = SIGNAL_TARGETS[state.signalsSent]
+      const pulse = route.signals[state.signalsSent]
       if (state.signal !== pulse.target) {
-        const direction = state.signal < pulse.target ? '调高' : '调低'
+        const direction = state.signal < pulse.target ? '往高处调' : '往低处调'
+        const keepNote = state.signalsSent > 0 ? `前 ${state.signalsSent} 段已留稳；` : ''
         return {
           ...state,
-          feedback: `当前 ${state.signal} lm 与「${pulse.name}」不符，已发出的 ${state.signalsSent} 段光脉不受影响；请${direction}至 ${pulse.target} lm 再发射。`,
+          feedback: `${keepNote}当前 ${state.signal} lm 不合「${pulse.name}」刻度，${direction}再发。`,
         }
       }
       const nextSent = state.signalsSent + 1
-      if (nextSent < SIGNAL_TARGETS.length) {
-        const nextPulse = SIGNAL_TARGETS[nextSent]
+      if (nextSent < route.signals.length) {
+        const nextPulse = route.signals[nextSent]
         return {
           ...state,
           signalsSent: nextSent,
-          feedback: `第 ${nextSent}/3 段「${pulse.name}」（${pulse.target} lm）发射成功！接下来准备「${nextPulse.name}」（${nextPulse.target} lm）。`,
+          feedback: `第 ${nextSent} 段「${pulse.name}」发出去了，下一段调到「${nextPulse.name}」。`,
         }
       }
       return {
         ...state,
         signalsSent: nextSent,
-        feedback: `第 3/3 段「${pulse.name}」（${pulse.target} lm）齐备！点击画面中观星台暖光拱窗的「${HOTSPOTS.lantern.label}」点亮全湾灯标。`,
+        feedback: `第 3 段「${pulse.name}」发出去了，三段灯语已经备齐。`,
       }
     }
 
     case 'complete':
-      return newMission()
+      return createMissionForRoute(state.route + 1)
   }
 }
 
 function handleHotspot(state: MissionState): MissionState {
+  const route = getRoute(state)
+
   switch (state.stage) {
     case 'start':
       return {
         ...state,
-        feedback: '任务尚未启程，请先点击「开始观星台值守」。',
+        feedback: '先点下方开始值守。',
       }
 
     case 'tidepool': {
       if (state.clueFound) {
         return {
           ...state,
-          feedback: '潮池刻痕已记录完整（065° 新月、220° 外礁航道、315° 西北远崖），点击下方按钮即可登上穹顶。',
+          feedback: '三处刻痕都抄全了，点下方「登上穹顶」继续。',
         }
       }
       if (!isInTidepoolWindow(state.tide)) {
         return {
           ...state,
-          feedback: `当前潮高 ${formatTide(state.tide)} 无法近观潮池，请先将潮高调至 1.6 m–2.4 m 之间。`,
+          feedback: `当前潮位 ${formatTide(state.tide)}，还看不了潮池，先调到 1.6–2.4 m。`,
         }
       }
       return {
         ...state,
         clueFound: true,
-        feedback:
-          '朱红海星旁的玄武岩刻痕清晰浮现：主镜须依次对准「065° 新月基准」「220° 外礁航道」「315° 西北远崖」三处标点。',
+        feedback: '海星旁的岩壁刻着三处地标方位，已抄进笔记。',
       }
     }
 
     case 'beacon': {
-      if (state.bearingsLocked < BEARING_TARGETS.length) {
-        const currentTarget = BEARING_TARGETS[state.bearingsLocked]
+      if (state.bearingsLocked < route.bearings.length) {
+        const currentTarget = route.bearings[state.bearingsLocked]
         return {
           ...state,
-          feedback: `主镜尚需完成三向定标（当前 ${state.bearingsLocked}/3），请先将方位调至 ${formatBearing(currentTarget.target)} 并点击锁定。`,
+          feedback: `主镜还差 ${route.bearings.length - state.bearingsLocked} 处没锁，先对准「${currentTarget.name}」锁定。`,
         }
       }
       return {
@@ -498,8 +526,7 @@ function handleHotspot(state: MissionState): MissionState {
         stage: 'compass',
         chapter: 3,
         tide: TIDE_RANGE.compassInitial,
-        feedback:
-          '穹顶黄铜主镜折射出一束金青导引光柱，直指海湾最底层礁槽！趁潮位回落，将潮高退至 0.8 m 以下探寻沉礁遗物。',
+        feedback: '主镜折下一束光，照进海湾最底层的礁槽。',
       }
     }
 
@@ -507,54 +534,142 @@ function handleHotspot(state: MissionState): MissionState {
       if (state.compassRetrieved) {
         return {
           ...state,
-          feedback: '黄铜罗盘已收在手中，点击下方按钮即可返回观星台灯室校准信号。',
+          feedback: '罗盘已在手里，点下方「回灯室发信」继续。',
         }
       }
       if (!isAtExtremeLowTide(state.tide)) {
         return {
           ...state,
-          feedback: `当前潮高 ${formatTide(state.tide)}，暗槽仍在浪下，请先将潮高退至 0.8 m 及以下再拾取罗盘。`,
+          feedback: `当前潮位 ${formatTide(state.tide)}，暗槽还在水下，先退到 0.8 m 以下。`,
         }
       }
       return {
         ...state,
         compassRetrieved: true,
-        feedback:
-          '你从极枯暗槽中取回黄铜罗盘！表盖内侧镌刻着三段无须掐秒的稳定灯语：起芒 300 lm、满辉 750 lm、收稳 500 lm。',
+        feedback: '打开罗盘表盖，三圈灯语刻度已经记进笔记。',
       }
     }
 
     case 'signal': {
-      if (state.signalsSent < SIGNAL_TARGETS.length) {
-        const pulse = SIGNAL_TARGETS[state.signalsSent]
+      if (state.signalsSent < route.signals.length) {
+        const pulse = route.signals[state.signalsSent]
         return {
           ...state,
-          feedback: `灯室蓄能尚未完成（${state.signalsSent}/3），请先将光强调至 ${pulse.target} lm 并点击发射「${pulse.name}」。`,
+          feedback: `灯语还差 ${route.signals.length - state.signalsSent} 段，先调好「${pulse.name}」发射。`,
         }
       }
       return {
         ...state,
         stage: 'complete',
         chapter: TOTAL_CHAPTERS,
-        feedback:
-          '青铜穹顶与暖光拱窗齐声呼应，三段灯语化作稳定光柱穿透夜雾，外海小舟顺利循光归港！',
+        feedback: '这一班平安收尾；再值一班会换上另一套刻痕。',
       }
     }
 
     case 'complete':
       return {
         ...state,
-        feedback: '观星台灯标已常明不熄，点击下方「重新开始任务」即可再次值守。',
+        feedback: '信号已经稳稳亮着了，点下方「再值一班」可以换刻痕重玩。',
+      }
+  }
+}
+
+function handleHint(state: MissionState): MissionState {
+  const route = getRoute(state)
+
+  switch (state.stage) {
+    case 'start':
+      return {
+        ...state,
+        feedback: '提示：先点下方按钮开始值守，再调潮位。',
+      }
+
+    case 'tidepool': {
+      if (state.clueFound) {
+        return {
+          ...state,
+          feedback: '提示：刻痕已记好，点下方「登上穹顶」进入下一幕。',
+        }
+      }
+      if (isInTidepoolWindow(state.tide)) {
+        return {
+          ...state,
+          feedback: `提示：水位已经对了，直接点画面右下的「${HOTSPOTS.starfish.label}」。`,
+        }
+      }
+      return {
+        ...state,
+        feedback: '提示：把潮位调到 1.6 m–2.4 m（例如 2.0 m），右下的海星就会露出来。',
+      }
+    }
+
+    case 'beacon': {
+      if (state.bearingsLocked >= route.bearings.length) {
+        return {
+          ...state,
+          feedback: `提示：三处都锁好了，直接点画面顶部的「${HOTSPOTS.telescope.label}」。`,
+        }
+      }
+      const target = route.bearings[state.bearingsLocked]
+      return {
+        ...state,
+        feedback: `提示：把镜筒调到 ${formatBearing(target.target)}（±${BEARING_TOLERANCE}°）对准「${target.name}」，再点锁定。`,
+      }
+    }
+
+    case 'compass': {
+      if (state.compassRetrieved) {
+        return {
+          ...state,
+          feedback: '提示：罗盘已经拿到，点下方「回灯室发信」进入最后一幕。',
+        }
+      }
+      if (isAtExtremeLowTide(state.tide)) {
+        return {
+          ...state,
+          feedback: `提示：水位够低了，直接点画面下方的「${HOTSPOTS.compass.label}」。`,
+        }
+      }
+      return {
+        ...state,
+        feedback: '提示：把潮位一直退到 0.8 m 或更低（例如 0.6 m），底层礁槽才会露出。',
+      }
+    }
+
+    case 'signal': {
+      if (state.signalsSent >= route.signals.length) {
+        return {
+          ...state,
+          feedback: `提示：三段光都齐了，直接点塔身暖窗上的「${HOTSPOTS.lantern.label}」。`,
+        }
+      }
+      const pulse = route.signals[state.signalsSent]
+      return {
+        ...state,
+        feedback: `提示：把亮度调到 ${pulse.target} lm（「${pulse.name}」），再点发射第 ${state.signalsSent + 1} 段光。`,
+      }
+    }
+
+    case 'complete':
+      return {
+        ...state,
+        feedback: '提示：这一班已经完成，点「再值一班」会换上另一套刻痕重玩。',
       }
   }
 }
 
 export function getMissionView(state: MissionState): MissionView {
+  const route = getRoute(state)
+  const routeIndex = normalizeRouteIndex(state.route)
+
   switch (state.stage) {
     case 'start':
       return {
-        headline: '潮汐观星台 · 夜雾值守',
-        instruction: '海雾正漫过玄武岩礁岸，点击按钮开始今晚的潮汐观星台信号筹备任务。',
+        headline: routeIndex === 0 ? '海雾漫上来了' : '换潮再值一班',
+        instruction:
+          routeIndex === 0
+            ? '今晚由你值守，先把灯标重新校准。'
+            : '这班潮水露出的刻痕换了位置，重新校一遍灯标。',
         feedback: state.feedback,
         chapter: state.chapter,
         total: state.total,
@@ -563,20 +678,21 @@ export function getMissionView(state: MissionState): MissionView {
         min: TIDE_RANGE.min,
         max: TIDE_RANGE.max,
         step: TIDE_RANGE.step,
-        valueLabel: `潮高 ${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
-        actionLabel: '开始观星台值守',
+        valueLabel: `${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
+        actionLabel: routeIndex === 0 ? '开始值守' : '开始新一班',
       }
 
     case 'tidepool': {
       const canInspect = !state.clueFound && isInTidepoolWindow(state.tide)
       return {
-        headline: '第一章 · 退潮探池寻刻痕',
+        headline: state.clueFound ? '找到刻痕了' : canInspect ? '潮池露出来了' : '退潮看池',
         instruction: state.clueFound
-          ? '已记下三向刻痕（065° 新月、220° 外礁航道、315° 西北远崖），点击按钮登上青铜穹顶。'
+          ? '三处方位已经抄下，上穹顶去对主镜。'
           : canInspect
-            ? `中退潮池已清澈显露，点击画面右下的「${HOTSPOTS.starfish.label}」热点读取岩壁方位刻痕。`
-            : '拨动潮高滑块，将海水退至 1.6 m–2.4 m 的中退潮池区间，使潮池海星显露。',
+            ? '点右下池底的海星，看看岩壁上的刻痕。'
+            : '把潮位退到 1.6–2.4 m，露出右下的海星潮池。',
         feedback: state.feedback,
+        ...(state.clueFound ? { note: formatBearingNote(route) } : {}),
         chapter: state.chapter,
         total: state.total,
         mode: 'tide',
@@ -585,26 +701,29 @@ export function getMissionView(state: MissionState): MissionView {
         max: TIDE_RANGE.max,
         step: TIDE_RANGE.step,
         valueLabel: state.clueFound
-          ? `潮高 ${formatTide(state.tide)} · 线索已记`
-          : `潮高 ${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
-        actionLabel: state.clueFound
-          ? '登上穹顶校准信标'
-          : canInspect
-            ? '等待勘察潮池'
-            : '确认当前潮位',
+          ? `${formatTide(state.tide)} · 已记刻痕`
+          : `${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
+        actionLabel: state.clueFound ? '登上穹顶' : canInspect ? '先看潮池' : '继续调潮位',
         ...(canInspect ? { hotspot: { ...HOTSPOTS.starfish } } : {}),
       }
     }
 
     case 'beacon': {
-      const allLocked = state.bearingsLocked >= BEARING_TARGETS.length
-      const currentTarget = allLocked ? null : BEARING_TARGETS[state.bearingsLocked]
+      const allLocked = state.bearingsLocked >= route.bearings.length
+      const currentTarget = allLocked ? null : route.bearings[state.bearingsLocked]
+      const stepInstruction = allLocked
+        ? '点顶部黄铜主镜，把光柱折向底层礁槽。'
+        : state.bearingsLocked === 0
+          ? `照刻痕把主镜转去对准「${currentTarget!.name}」，再点锁定。`
+          : state.bearingsLocked === 1
+            ? `接着把主镜对准「${currentTarget!.name}」，再点锁定。`
+            : `最后对准「${currentTarget!.name}」，再点锁定。`
+
       return {
-        headline: `第二章 · 穹顶三向校光 (${state.bearingsLocked}/3)`,
-        instruction: allLocked
-          ? `三向方位已全部锁定，点击穹顶上的「${HOTSPOTS.telescope.label}」热点，将导引光柱投向深礁暗槽。`
-          : `依潮池刻痕将主镜转至 ${formatBearing(currentTarget!.target)}（±${BEARING_TOLERANCE}°）对准${currentTarget!.landmark}，再点击锁定。`,
+        headline: allLocked ? '主镜已贯通' : `对准主镜 (${state.bearingsLocked}/3)`,
+        instruction: stepInstruction,
         feedback: state.feedback,
+        note: formatBearingNote(route),
         chapter: state.chapter,
         total: state.total,
         mode: 'bearing',
@@ -612,10 +731,8 @@ export function getMissionView(state: MissionState): MissionView {
         min: BEARING_RANGE.min,
         max: BEARING_RANGE.max,
         step: BEARING_RANGE.step,
-        valueLabel: `方位 ${formatBearing(state.bearing)} · ${compassDirection(state.bearing)}`,
-        actionLabel: allLocked
-          ? '等待折射光柱'
-          : `锁定第 ${state.bearingsLocked + 1}/3 方位`,
+        valueLabel: `${formatBearing(state.bearing)} · ${compassDirection(state.bearing)}`,
+        actionLabel: allLocked ? '先点主镜' : `锁定「${currentTarget!.name}」`,
         ...(allLocked ? { hotspot: { ...HOTSPOTS.telescope } } : {}),
       }
     }
@@ -623,13 +740,14 @@ export function getMissionView(state: MissionState): MissionView {
     case 'compass': {
       const canRetrieve = !state.compassRetrieved && isAtExtremeLowTide(state.tide)
       return {
-        headline: '第三章 · 极枯深礁取罗盘',
+        headline: state.compassRetrieved ? '拿到罗盘了' : canRetrieve ? '暗槽露底了' : '退到极枯',
         instruction: state.compassRetrieved
-          ? '黄铜罗盘已收入囊中，点击按钮返回观星台灯室校准三段光脉信号。'
+          ? '表盖里刻着三档光强，回灯室发信号。'
           : canRetrieve
-            ? `极枯暗槽已显露，点击画面下方礁槽中的「${HOTSPOTS.compass.label}」热点取回罗盘。`
-            : '穹顶导引光柱已指明深礁暗槽，将潮高退至 0.8 m 及以下的极枯水位。',
+            ? '点下面光柱照着的地方，拾起黄铜罗盘。'
+            : '顺着光柱把潮位退到 0.8 m 以下，露出最底层礁槽。',
         feedback: state.feedback,
+        ...(state.compassRetrieved ? { note: formatSignalNote(route) } : {}),
         chapter: state.chapter,
         total: state.total,
         mode: 'tide',
@@ -638,26 +756,23 @@ export function getMissionView(state: MissionState): MissionView {
         max: TIDE_RANGE.max,
         step: TIDE_RANGE.step,
         valueLabel: state.compassRetrieved
-          ? `潮高 ${formatTide(state.tide)} · 罗盘在手`
-          : `潮高 ${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
-        actionLabel: state.compassRetrieved
-          ? '携带罗盘进入信号台'
-          : canRetrieve
-            ? '等待拾取罗盘'
-            : '确认极枯潮位',
+          ? `${formatTide(state.tide)} · 罗盘在手`
+          : `${formatTide(state.tide)} · ${tideZoneLabel(state.tide)}`,
+        actionLabel: state.compassRetrieved ? '回灯室发信' : canRetrieve ? '先取罗盘' : '继续退潮',
         ...(canRetrieve ? { hotspot: { ...HOTSPOTS.compass } } : {}),
       }
     }
 
     case 'signal': {
-      const allSent = state.signalsSent >= SIGNAL_TARGETS.length
-      const pulse = allSent ? null : SIGNAL_TARGETS[state.signalsSent]
+      const allSent = state.signalsSent >= route.signals.length
+      const pulse = allSent ? null : route.signals[state.signalsSent]
       return {
-        headline: `第四章 · 罗盘三段灯语 (${state.signalsSent}/3)`,
+        headline: allSent ? '灯语备齐了' : `三段灯语 (${state.signalsSent}/3)`,
         instruction: allSent
-          ? `三段光脉蓄能完毕，点击塔身暖光拱窗上的「${HOTSPOTS.lantern.label}」热点向全湾发信。`
-          : pulse!.hint,
+          ? '点塔身亮起的暖窗，把总信号发向海湾。'
+          : `照罗盘${pulse!.ring}「${pulse!.name}」档调好亮度，发出第 ${state.signalsSent + 1} 段光。`,
         feedback: state.feedback,
+        note: formatSignalNote(route),
         chapter: state.chapter,
         total: state.total,
         mode: 'signal',
@@ -666,19 +781,17 @@ export function getMissionView(state: MissionState): MissionView {
         max: SIGNAL_RANGE.max,
         step: SIGNAL_RANGE.step,
         valueLabel: allSent
-          ? `光强 ${state.signal} lm · 三脉齐备`
-          : `光强 ${state.signal} lm · ${signalToneLabel(state.signal)}`,
-        actionLabel: allSent
-          ? '等待点亮总灯'
-          : `发射第 ${state.signalsSent + 1}/3 段光脉`,
+          ? `${state.signal} lm · 三段已齐`
+          : `${state.signal} lm · ${signalToneLabel(state.signal)}`,
+        actionLabel: allSent ? '先点暖窗' : `发第 ${state.signalsSent + 1} 段「${pulse!.name}」`,
         ...(allSent ? { hotspot: { ...HOTSPOTS.lantern } } : {}),
       }
     }
 
     case 'complete':
       return {
-        headline: '观星信号已就绪 · 航道通明',
-        instruction: '观星台导航信号已稳稳穿透海湾夜雾，可点击按钮重置任务再次体验。',
+        headline: '灯亮归港',
+        instruction: '光柱穿过夜雾，湾外的小船正顺着灯光回来。',
         feedback: state.feedback,
         chapter: state.chapter,
         total: state.total,
@@ -687,8 +800,8 @@ export function getMissionView(state: MissionState): MissionView {
         min: SIGNAL_RANGE.min,
         max: SIGNAL_RANGE.max,
         step: SIGNAL_RANGE.step,
-        valueLabel: `光强 ${state.signal} lm · 信号常明`,
-        actionLabel: '重新开始任务',
+        valueLabel: `${state.signal} lm · 信号已亮`,
+        actionLabel: '再值一班',
       }
   }
 }
