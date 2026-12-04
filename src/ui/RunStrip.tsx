@@ -29,7 +29,7 @@ export function RunStrip({ project, busy, stalled, inspectorOpen, onResume, onTo
 
       <ol className="track" aria-label="本轮阶段">
         {STAGES.map((stage) => {
-          const isCurrent = running && latest?.stage === stage
+          const isCurrent = running && project.nextStage === stage
           const state = isCurrent ? 'is-current' : reached.has(stage) ? 'is-done' : ''
           return (
             <li key={stage} className={`track__step ${state}`} aria-current={isCurrent ? 'step' : undefined}>

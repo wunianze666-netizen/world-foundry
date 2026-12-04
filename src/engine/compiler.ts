@@ -28,8 +28,9 @@ const FIXED_RUNTIME_CSS = `
   --wf-sky-top: #0c1720;
   --wf-sky-bottom: #182b3a;
   --wf-surface: #13212c;
-  --wf-accent: #e9b96e;
-  --wf-accent-soft: #f7d9a0;
+  --wf-scene-accent: #e9b96e;
+  --wf-accent: color-mix(in srgb, var(--wf-scene-accent) 65%, #f0c982);
+  --wf-accent-soft: color-mix(in srgb, var(--wf-scene-accent) 30%, #fff0d2);
   --wf-ink: #eef4f7;
   --wf-panel: #101b24;
 }
@@ -52,7 +53,7 @@ html, body {
   gap: 10px;
   padding: 12px 14px 14px;
   background: radial-gradient(circle at 18% 8%, color-mix(in srgb, var(--wf-accent) 12%, transparent), transparent 48%),
-    linear-gradient(180deg, color-mix(in srgb, var(--wf-sky-top) 70%, var(--wf-panel)) 0%, var(--wf-panel) 100%);
+    linear-gradient(180deg, color-mix(in srgb, var(--wf-sky-top) 14%, var(--wf-panel)) 0%, var(--wf-panel) 100%);
 }
 .wf-top {
   display: flex;
@@ -421,11 +422,8 @@ const FIXED_RUNTIME_JS = `
   if (spec.palette) {
     root.style.setProperty("--wf-sky-top", spec.palette.skyTop);
     root.style.setProperty("--wf-sky-bottom", spec.palette.skyBottom);
-    root.style.setProperty("--wf-surface", spec.palette.surface);
-    root.style.setProperty("--wf-accent", spec.palette.accent);
-    root.style.setProperty("--wf-accent-soft", spec.palette.accentSoft);
-    root.style.setProperty("--wf-ink", spec.palette.ink);
-    root.style.setProperty("--wf-panel", spec.palette.panel);
+    // The artwork keeps its palette. The fixed control surfaces retain readable contrast.
+    root.style.setProperty("--wf-scene-accent", spec.palette.accent);
   }
 
   function sanitize(v, fallback) {

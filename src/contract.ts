@@ -36,6 +36,7 @@ export interface Project {
   prompt: string
   activePrompt?: string
   status: ProjectStatus
+  nextStage?: Stage | null
   activeVersionId: string | null
   versions: WorldVersion[]
   events: Event[]
