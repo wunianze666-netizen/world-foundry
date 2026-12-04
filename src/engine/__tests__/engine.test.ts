@@ -120,6 +120,7 @@ function createDomHarness(html: string) {
   specEl.textContent = specMatch[1]
   const docElement = makeEl('html')
 
+  const runtimeReports: unknown[] = []
   const windowListeners: Record<string, ((ev: unknown) => void)[]> = {}
   const sandbox = {
     document: {
@@ -136,6 +137,7 @@ function createDomHarness(html: string) {
       },
     },
     window: {
+      parent: { postMessage(report: unknown) { runtimeReports.push(report) } },
       addEventListener(type: string, fn: (ev: unknown) => void) {
         if (!windowListeners[type]) windowListeners[type] = []
         windowListeners[type].push(fn)
@@ -155,6 +157,7 @@ function createDomHarness(html: string) {
 
   return {
     allNodes,
+    runtimeReports,
     byId,
     findByNodeId(nodeId: string) {
       return allNodes.find((n) => n.attrs['data-node-id'] === nodeId)
@@ -431,6 +434,7 @@ describe('World Foundry Engine - Validation & Security Allowlist', () => {
     expect(auditCompiledHtml(tideHtml, tideClockSpec).passed).toBe(true)
 
     const tideDom = createDomHarness(tideHtml)
+    expect(tideDom.runtimeReports).toEqual([{ type: 'world-foundry.runtime', state: 'ready' }])
     const slider = tideDom.byId.get('wf-ctrl-tide-slider')!
     expect(slider.getAttribute('data-primary-control')).toBe('true')
     const waterLayer = tideDom.findByNodeId('water-main-layer')!

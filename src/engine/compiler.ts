@@ -1,3 +1,4 @@
+import { RUNTIME_REPORT_TYPE } from '../contract'
 import { ENGINE_LIMITS, type WorldSpec } from './schema'
 
 export const WORLD_CSP_POLICY =
@@ -402,8 +403,18 @@ const FIXED_RUNTIME_JS = `
   "use strict";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var EPS = 1e-6;
+  function reportRuntime(state) {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "${RUNTIME_REPORT_TYPE}", state: state }, "*");
+    }
+  }
+  window.addEventListener("error", function () { reportRuntime("error"); });
+  window.addEventListener("unhandledrejection", function () { reportRuntime("error"); });
   var specEl = document.getElementById("wf-spec");
-  if (!specEl || !specEl.textContent) return;
+  if (!specEl || !specEl.textContent) {
+    reportRuntime("error");
+    return;
+  }
   var spec = JSON.parse(specEl.textContent);
 
   var root = document.documentElement;
@@ -1079,6 +1090,7 @@ const FIXED_RUNTIME_JS = `
   }
 
   render();
+  reportRuntime("ready");
 })();
 `.trim()
 

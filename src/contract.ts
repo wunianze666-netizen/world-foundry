@@ -1,3 +1,4 @@
+export const RUNTIME_REPORT_TYPE = 'world-foundry.runtime'
 export const MIN_PROMPT_LEN = 4
 export const MAX_PROMPT_LEN = 400
 

@@ -85,6 +85,13 @@ if (!live) {
 
   project = await finish(project)
   const active = activeVersion(project)
+  if (process.env.FOUNDRY_EXPECT_PLAN_MODEL) {
+    assert.ok(project.events.some(event => event.stage === 'plan'
+      && event.label.includes(process.env.FOUNDRY_EXPECT_PLAN_MODEL)), 'Missing expected planner in the saved trace')
+  }
+  if (process.env.FOUNDRY_EXPECT_BUILD_MODEL) {
+    assert.equal(active.model, process.env.FOUNDRY_EXPECT_BUILD_MODEL, 'Unexpected model on the saved artifact')
+  }
   const primary = active.spec?.controls?.find(control => control.primary)
   if (process.env.FOUNDRY_EXPECT_CONTROL) {
     assert.equal(primary?.kind, process.env.FOUNDRY_EXPECT_CONTROL, 'Unexpected generated interaction')

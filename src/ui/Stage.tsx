@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
-import type { Check, Stage as StageName } from '../contract'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { RUNTIME_REPORT_TYPE, type Check, type Stage as StageName } from '../contract'
 import { STAGE_LABEL } from './format'
 import { nextReveal, type RevealState } from './reveal'
 
@@ -37,6 +37,22 @@ export function Stage({ display, retained, running, currentStage, booting, anima
   const next = nextReveal(reveal, display, animate)
   if (next !== reveal) setReveal(next)
   const kind = next.kind
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  const [runtime, setRuntime] = useState<{ key: string; state: 'ready' | 'error' } | null>(null)
+  const displayKey = display?.key ?? null
+  const runtimeState = runtime?.key === displayKey ? runtime?.state : undefined
+
+  useEffect(() => {
+    if (!displayKey) return
+    function onRuntime(event: MessageEvent) {
+      if (event.origin !== 'null' || event.source !== iframeRef.current?.contentWindow) return
+      const data = event.data
+      if (data?.type !== RUNTIME_REPORT_TYPE || (data.state !== 'ready' && data.state !== 'error')) return
+      setRuntime({ key: displayKey!, state: data.state })
+    }
+    window.addEventListener('message', onRuntime)
+    return () => window.removeEventListener('message', onRuntime)
+  }, [displayKey])
 
   return (
     <figure className="chamber" style={style} data-reveal={kind}>
@@ -44,6 +60,7 @@ export function Stage({ display, retained, running, currentStage, booting, anima
         {display ? (
           <iframe
             key={display.key}
+            ref={iframeRef}
             className="chamber__iframe"
             title={`${display.title} · 可交互微型世界`}
             sandbox="allow-scripts"
@@ -79,6 +96,9 @@ export function Stage({ display, retained, running, currentStage, booting, anima
             <p className="label__no">{display.plate}</p>
             <h2 className="label__title">{display.title}</h2>
             <p className="label__summary">{display.summary}</p>
+            {runtimeState && display.origin === 'project' ? (
+              <small role="status">{runtimeState === 'ready' ? '已在浏览器中运行' : '预览运行出错'}</small>
+            ) : null}
             {retained ? (
               <p className="label__retained">新版本尚在生成或未通过检验，展台保留上一件已验证作品。</p>
             ) : null}
