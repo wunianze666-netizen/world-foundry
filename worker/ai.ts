@@ -56,8 +56,13 @@ function extractJsonPayload(
   }
 
   let candidate: unknown = rawOutput
-  if (typeof rawOutput === 'object' && 'response' in (rawOutput as Record<string, unknown>)) {
-    candidate = (rawOutput as Record<string, unknown>).response
+  if (typeof rawOutput === 'object') {
+    const result = rawOutput as {
+      response?: unknown
+      choices?: { message?: { content?: unknown } }[]
+    }
+    if ('response' in result) candidate = result.response
+    else if (Array.isArray(result.choices)) candidate = result.choices[0]?.message?.content
   }
 
   if (typeof candidate === 'object' && candidate !== null && !Array.isArray(candidate)) {
@@ -97,7 +102,7 @@ function extractJsonPayload(
   }
 }
 
-async function runLlamaJson(
+async function requestStructuredOutput(
   ai: Ai,
   model: string,
   systemPrompt: string,
@@ -112,15 +117,21 @@ async function runLlamaJson(
       modelId: string,
       input: Record<string, unknown>,
     ) => Promise<unknown>
+    const gemma = model.startsWith('@cf/google/gemma-4-')
+    const structuredSchema = gemma && schema
+      ? { name: 'world_foundry', schema, strict: false }
+      : schema
     const inference = runFn(model, {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      max_tokens: maxTokens,
+      ...(gemma
+        ? { max_completion_tokens: maxTokens, chat_template_kwargs: { enable_thinking: false } }
+        : { max_tokens: maxTokens }),
       temperature,
       response_format: schema
-        ? { type: 'json_schema', json_schema: schema }
+        ? { type: 'json_schema', json_schema: structuredSchema }
         : { type: 'json_object' },
     })
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -158,7 +169,7 @@ const planProperties = {
   },
   primaryMechanic: stringSchema,
   controlsPlan: stringListSchema,
-  visualLayers: stringListSchema,
+  visualLayers: { ...stringListSchema, minItems: 2 },
   verificationGoals: stringListSchema,
 }
 const PLAN_SCHEMA = {
@@ -292,7 +303,7 @@ export async function runPlanCall(
     ? `用户原始/迭代创意：${prompt}\n已有版本概要：${previousSummary}\n请在此基础上规划一个全新可玩版本，输出 WorldPlan JSON。`
     : `用户创意：${prompt}\n请规划一个具有清晰机制与诗意视觉的微缩可玩世界，输出 WorldPlan JSON。`
 
-  const raw = await runLlamaJson(env.AI, model, PLAN_SYSTEM_PROMPT, userPrompt, 1100, 0.25, PLAN_SCHEMA)
+  const raw = await requestStructuredOutput(env.AI, model, PLAN_SYSTEM_PROMPT, userPrompt, 1100, 0.25, PLAN_SCHEMA)
   const extracted = extractJsonPayload(raw)
   if (!extracted.ok) {
     throw new ModelCallError(`规划阶段 JSON 解析失败：${extracted.reason}`)
@@ -323,7 +334,7 @@ export async function runBuildCall(
     '请严格按 WorldRecipe 规范原创设计场景图层、配色、文字、控件与语义动效，仅输出合法 JSON 对象。确保至少 4 个非文字图元拥有有效的动态 effect 且所有坐标、范围、阈值完全合法。',
   ].join('\n\n')
 
-  const raw = await runLlamaJson(
+  const raw = await requestStructuredOutput(
     env.AI,
     model,
     RECIPE_BUILD_SYSTEM_PROMPT,
@@ -384,7 +395,7 @@ export async function runRepairCall(
     .filter(Boolean)
     .join('\n\n')
 
-  const raw = await runLlamaJson(
+  const raw = await requestStructuredOutput(
     env.AI,
     model,
     RECIPE_BUILD_SYSTEM_PROMPT,

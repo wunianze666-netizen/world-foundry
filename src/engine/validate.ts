@@ -1382,7 +1382,7 @@ export function validateWorldPlan(input: unknown): ValidationResult<WorldPlan> {
   }
 
   const controlsPlan = checkStringList('controlsPlan', 1, 6)
-  const visualLayers = checkStringList('visualLayers', 2, 10)
+  const visualLayers = checkStringList('visualLayers', 1, 10)
   const verificationGoals = checkStringList('verificationGoals', 1, 6)
 
   if (issues.length > 0 || !palette) {

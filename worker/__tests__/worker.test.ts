@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { Project } from '../../src/contract'
 import { fireflyPostSpec, tideClockSpec } from '../../src/engine/exhibits'
 import type { WorldPlan } from '../../src/engine/schema'
-import { DEFAULT_AI_MODEL } from '../ai'
+import { DEFAULT_AI_MODEL, runPlanCall } from '../ai'
 import { handleApiRequest } from '../app'
 import { commitVerifyStage, getProjectRowForOwner } from '../db'
 import workerEntry from '../index'
@@ -186,6 +186,29 @@ async function apiJson<T = Record<string, unknown>>(
 }
 
 describe('World Foundry Worker API', () => {
+  it('accepts the Gemma chat completion envelope and a concise visual planning note', async () => {
+    const { db } = createTestD1()
+    const model = '@cf/google/gemma-4-26b-a4b-it'
+    const calls: Record<string, unknown>[] = []
+    const ai = {
+      async run(_model: string, input: Record<string, unknown>) {
+        calls.push(input)
+        return {
+          choices: [{ message: { content: JSON.stringify({
+            ...samplePlan, visualLayers: ['窗灯逐一点亮的海边邮局'],
+          }) } }],
+        }
+      },
+    } as unknown as Ai
+    const response = await runPlanCall({ DB: db, AI: ai, AI_MODEL: model }, '制作一间夜里亮灯的邮局')
+    expect(response.model).toBe(model)
+    expect(response.plan.visualLayers).toEqual(['窗灯逐一点亮的海边邮局'])
+    expect(calls[0]).toMatchObject({
+      chat_template_kwargs: { enable_thinking: false },
+      response_format: { type: 'json_schema', json_schema: { name: 'world_foundry', schema: { type: 'object' } } },
+    })
+  })
+
   it('bounds streamed request bodies and rejects cross-site or non-JSON writes', async () => {
     const { db } = createTestD1()
     const { ai } = createScriptedAi([])
