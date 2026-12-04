@@ -5,7 +5,7 @@ import { Record, Tally } from './Record'
 import { RunStrip } from './RunStrip'
 import { SpecimenTray } from './SpecimenTray'
 import { Stage, type Display } from './Stage'
-import { activeVersion, downloadVersionHtml, isApproved } from './format'
+import { activeVersion, downloadVersionHtml, downloadWorldHtml, isApproved } from './format'
 import { useFoundry } from './useFoundry'
 import './styles.css'
 
@@ -90,7 +90,7 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
       html: active.html,
       checks: active.checks,
       accent: FALLBACK_ACCENT,
-      plate: `我的作品 · 第 ${active.number} 版`,
+      plate: `${active.preparedSampleId ? '预制示例' : '我的作品'} · 第 ${active.number} 版`,
     }
   }, [view, active])
 
@@ -106,6 +106,10 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
   const latestStage = project?.nextStage ?? null
   const canRevise = Boolean(project) && !running
   const viewedExhibit = view.kind === 'exhibit' ? exhibits.find((exhibit) => exhibit.id === view.id) : undefined
+
+  const sample = viewedExhibit ?? exhibits[0]
+  const canSaveSample = Boolean(sample && active?.preparedSampleId !== sample.id)
+  const usePreparedFirst = foundry.generation === false || Boolean(foundry.newRunBlocked)
 
   // Inspector focus management: move focus in on open, return it to the opener on close.
   useEffect(() => {
@@ -150,6 +154,11 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
     foundry.revise(text)
   })
 
+  const saveSample = canSaveSample ? act(() => foundry.saveSample(sample.id)) : undefined
+  const mobileJump = usePreparedFirst
+    ? saveSample ?? (() => document.getElementById('stage')?.focus())
+    : focusComposer
+
   const healthLabel =
     foundry.newRunBlocked
       ? '等待额度刷新'
@@ -178,6 +187,13 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
         </button>
       ) : null}
       {viewedExhibit ? (
+        <button type="button" className="btn btn--small btn--outline" onClick={() =>
+          downloadWorldHtml(viewedExhibit.html, `${viewedExhibit.id}.html`)
+        }>
+          下载馆藏 HTML
+        </button>
+      ) : null}
+      {viewedExhibit && foundry.generation !== false && !foundry.newRunBlocked ? (
         <button
           type="button"
           className="btn btn--small btn--quiet"
@@ -209,8 +225,13 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
         {onPlay ? (
           <button type="button" className="btn btn--small btn--quiet" onClick={onPlay}>返回潮汐任务</button>
         ) : null}
-        <button type="button" className="topbar__jump btn btn--small btn--primary" onClick={focusComposer}>
-          新建作品
+        <button
+          type="button"
+          className="topbar__jump btn btn--small btn--primary"
+          onClick={mobileJump}
+          disabled={foundry.busy && usePreparedFirst}
+        >
+          {usePreparedFirst ? (saveSample ? '保存示例' : '跳到展台') : '新建作品'}
         </button>
         <p className={`health health--${String(foundry.generation)}`}>
           <span className="health__dot" aria-hidden="true" />
@@ -287,11 +308,24 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
               用潮汐任务的描述
             </button>
           ) : null}
+          {project?.versions[0]?.preparedSampleId && foundry.previousProjectId &&
+            foundry.previousProjectId !== project.id ? (
+            <button
+              type="button"
+              className="btn btn--small btn--quiet"
+              onClick={act(foundry.returnToPrevious)}
+              disabled={foundry.busy}
+            >
+              返回上一件创作
+            </button>
+          ) : null}
           <Composer
             value={prompt}
             onChange={setPrompt}
             onCreate={startCreate}
             onRevise={startRevise}
+            sampleTitle={sample?.title}
+            onSample={saveSample}
             canRevise={canRevise}
             busy={foundry.busy}
             generation={foundry.generation}

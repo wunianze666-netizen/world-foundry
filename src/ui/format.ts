@@ -78,11 +78,15 @@ export function currentRunEvents(events: readonly Event[]): Event[] {
 }
 
 export function downloadVersionHtml(version: WorldVersion): void {
-  const blob = new Blob([version.html], { type: 'text/html;charset=utf-8' })
+  downloadWorldHtml(version.html, `world-foundry-v${version.number}.html`)
+}
+
+export function downloadWorldHtml(html: string, fileName: string): void {
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `world-foundry-v${version.number}.html`
+  anchor.download = fileName
   anchor.rel = 'noopener'
   document.body.append(anchor)
   anchor.click()

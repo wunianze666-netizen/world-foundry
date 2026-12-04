@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react'
 import type { Project } from '../contract'
-import { STAGES, STAGE_LABEL, STATUS_LABEL, currentRunEvents } from './format'
+import { STAGES, STAGE_LABEL, STATUS_LABEL, activeVersion, currentRunEvents } from './format'
 
 interface RunStripProps {
   project: Project
@@ -17,18 +17,20 @@ export function RunStrip({ project, busy, stalled, inspectorOpen, onResume, onTo
   const reached = new Set(runEvents.map((event) => event.stage))
   const latest = runEvents.at(-1) ?? null
   const running = project.status === 'running'
+  const prepared = !running && Boolean(activeVersion(project)?.preparedSampleId)
+  const visibleStages = prepared ? (['verify', 'save'] as const) : STAGES
 
   return (
     <section className={`run run--${project.status}`} aria-labelledby="run-title">
       <div className="run__head">
         <h2 id="run-title" className="run__title">
-          最近一次生成
+          {prepared ? '馆藏示例' : '最近一次生成'}
         </h2>
         <span className={`status status--${project.status}`}>{stalled ? '等待继续' : STATUS_LABEL[project.status]}</span>
       </div>
 
       <ol className="track" aria-label="本轮阶段">
-        {STAGES.map((stage) => {
+        {visibleStages.map((stage) => {
           const isCurrent = running && project.nextStage === stage
           const state = isCurrent ? 'is-current' : reached.has(stage) ? 'is-done' : ''
           return (
@@ -40,6 +42,7 @@ export function RunStrip({ project, busy, stalled, inspectorOpen, onResume, onTo
         })}
       </ol>
 
+      {prepared ? <p className="run__latest">已保存预制展品。可以直接操作、刷新恢复或下载 HTML。</p> : null}
       {/* Single live region for run progress (the inspector copy is not announced). */}
       <p className="run__latest" aria-live="polite">
         {latest ? `${STAGE_LABEL[latest.stage]}：${latest.label}` : '等待服务器开始处理…'}

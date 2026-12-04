@@ -989,6 +989,10 @@ button {
   gap: 8px;
 }
 
+.composer__sample {
+  grid-column: 1 / -1;
+}
+
 .composer__base {
   overflow: hidden;
   font-size: 12.5px;

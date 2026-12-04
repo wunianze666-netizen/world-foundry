@@ -23,7 +23,7 @@ before compiling self-contained HTML. The HTML includes its own keyboard-accessi
 control and CSP, and embeds no external resources.
 
 - `GET /api/health` reports availability and the next quota reset when a new run is blocked. It makes no model calls and does not create anonymous sessions.
-- `POST /api/projects` accepts `{ prompt: string }` and returns `{ project: Project }`.
+- `POST /api/projects` accepts `{ prompt: string }` for live generation or an allowlisted `{ sampleId: string }` for a prepared exhibit. Both return `{ project: Project }`.
 - `GET /api/projects/:id` returns the owner's `{ project: Project }`.
 - `POST /api/projects/:id/step` completes the next stage and returns `{ project: Project }`.
 - `POST /api/projects/:id/restore` accepts `{ versionId: string }` and returns `{ project: Project }`.
@@ -96,3 +96,19 @@ Run `npm test` and `npm run build` before a release. After deploying, run
 `npm run smoke` against the public URL for a no-inference check. Routine quota
 resets require no deploy. Provider lifecycle changes are handled by reviewing
 `AI_PLAN_MODEL` and `AI_MODEL` in `wrangler.jsonc`.
+
+
+## Model-free walkthrough
+
+Open the live workshop and select **保存并试玩** for a built-in exhibit. The
+saved version is marked as a prepared sample. It runs in the same sandbox,
+uses the same D1 access controls, survives a refresh, and exports as standalone
+HTML. The sample record shows validation and saving. It consumes zero model
+calls, and saving a sample gives the visitor a way back to the previous work.
+The built-in preview and its standalone HTML download are also available
+when D1 cannot be reached.
+
+The normal model path makes one planning call and one construction call.
+Known color aliases and presentation fields are normalized before verification.
+Control logic, geometry, and sandbox checks still gate publication. A rejected
+result can use the existing single repair step when additional quota is available.

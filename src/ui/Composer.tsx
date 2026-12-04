@@ -11,6 +11,8 @@ interface ComposerProps {
   onChange(value: string): void
   onCreate(): void
   onRevise(): void
+  onSample?(): void
+  sampleTitle?: string
   canRevise: boolean
   busy: boolean
   generation: Generation
@@ -24,6 +26,8 @@ export function Composer({
   onChange,
   onCreate,
   onRevise,
+  onSample,
+  sampleTitle,
   canRevise,
   busy,
   generation,
@@ -50,7 +54,7 @@ export function Composer({
 
   let hint = 'Ctrl / ⌘ + Enter 生成新作品。生成后自动检验，未通过检验的版本不会上展。'
   if (newRunBlocked) hint = quotaMessage(newRunBlocked.message, newRunBlocked.resetAt)
-  else if (disabledByService) hint = '生成服务当前未开放。左侧馆藏展品仍可完整操作与检阅。'
+  else if (disabledByService) hint = '实时生成暂时不可用，可以保存并试玩馆藏示例。'
   else if (trimmed.length > 0 && trimmed.length < MIN_PROMPT_LEN) hint = `请至少输入 ${MIN_PROMPT_LEN} 个字符。`
   else if (healthChecked && generation === null) hint = '暂时无法确认生成服务状态，仍可尝试提交；失败时会显示原因。'
 
@@ -79,18 +83,32 @@ export function Composer({
         {hint}
       </p>
       <div className="composer__actions">
-        <button type="submit" className="btn btn--primary" disabled={!canSubmit}>
-          {busy ? '处理中…' : '生成新作品'}
-        </button>
-        <button
-          type="button"
-          className="btn btn--outline"
-          disabled={!canSubmit || !canRevise}
-          onClick={onRevise}
-          aria-describedby={canRevise && activeTitle ? 'composer-base' : undefined}
-        >
-          修改当前作品
-        </button>
+        {!disabledByService ? (
+          <>
+            <button type="submit" className="btn btn--primary" disabled={!canSubmit}>
+              {busy ? '处理中…' : '生成新作品'}
+            </button>
+            <button
+              type="button"
+              className="btn btn--outline"
+              disabled={!canSubmit || !canRevise}
+              onClick={onRevise}
+              aria-describedby={canRevise && activeTitle ? 'composer-base' : undefined}
+            >
+              修改当前作品
+            </button>
+          </>
+        ) : null}
+        {onSample && sampleTitle ? (
+          <button
+            type="button"
+            className={`composer__sample btn ${disabledByService ? 'btn--primary' : 'btn--quiet'}`}
+            onClick={onSample}
+            disabled={busy}
+          >
+            保存并试玩《{sampleTitle}》
+          </button>
+        ) : null}
       </div>
       {canRevise && activeTitle ? (
         <p id="composer-base" className="composer__base">

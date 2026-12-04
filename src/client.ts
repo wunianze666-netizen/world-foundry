@@ -52,6 +52,11 @@ export const api = {
     return result.project
   },
 
+  async saveSample(sampleId: string, signal?: AbortSignal): Promise<Project> {
+    const result = await request<{ project: Project }>('/projects', signal, { sampleId })
+    return result.project
+  },
+
   async load(id: string, signal?: AbortSignal): Promise<Project> {
     const result = await request<{ project: Project }>(projectPath(id), signal)
     return result.project

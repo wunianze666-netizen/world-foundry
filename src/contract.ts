@@ -33,6 +33,7 @@ export interface WorldVersion {
   checks: Check[]
   createdAt: string
   model?: string
+  preparedSampleId?: string
   repairReason?: string
 }
 

@@ -280,7 +280,7 @@ describe('World Foundry Worker API', () => {
       body: { prompt: '做一座会退潮的海边潮汐钟' },
     })
     expect(created.status).toBe(503)
-    expect(created.data.error).toContain('未配置')
+    expect(created.data.error).toContain('馆藏示例')
   })
 
   it('runs separate Llama 3.3 plan and build calls, persists in D1, enforces anonymous cookie ownership, and supports reload', async () => {
@@ -585,6 +585,47 @@ describe('World Foundry Worker API', () => {
     expect(reloaded.data.project.activeVersionId).toBe(v1Id)
     expect(extractCookiePair(reloaded.headers.get('Set-Cookie'))).toBe(cookie)
     expect(reloaded.headers.get('Set-Cookie')).toContain('Max-Age=2592000')
+  })
+
+  it('saves a playable prepared version without a model, with explicit origin and private persistence', async () => {
+    const { db } = createTestD1()
+    const env: Env = { DB: db, SESSION_SECRET: 'offline-test-only', REQUIRE_SIGNED_SESSION: '1' }
+    const sample = await apiJson<{ project: Project }>(env, '/api/projects', {
+      method: 'POST', body: { sampleId: 'firefly-post' },
+    })
+    expect(sample.status).toBe(201)
+    const { project } = sample.data
+    expect(project.status).toBe('ready')
+    expect(project.nextStage).toBeNull()
+    expect(project.events.map(event => event.stage)).toEqual(['verify', 'save'])
+    expect(project.versions).toHaveLength(1)
+    const artifact = project.versions[0]
+    expect(artifact.preparedSampleId).toBe('firefly-post')
+    expect(artifact.model).toBeUndefined()
+    expect(artifact.checks.every(check => check.passed)).toBe(true)
+    expect(artifact.html).toContain('放飞萤火信使投递')
+    const path = '/api/projects/' + project.id
+    expect((await apiJson(env, path)).status).toBe(401)
+    const cookie = extractCookiePair(sample.headers.get('Set-Cookie'))
+    const reloaded = await apiJson<{ project: Project }>(env, path, { cookie })
+    expect(reloaded.data.project.activeVersionId).toBe(artifact.id)
+    expect(reloaded.data.project.versions[0].html).toBe(artifact.html)
+  })
+
+  it('uses the same prepared path under a closed model quota, without calling AI', async () => {
+    const { db } = createTestD1()
+    const { ai, calls } = createScriptedAi([])
+    const env: Env = { DB: db, AI: ai, DAILY_MODEL_QUOTA: '1' }
+    const tooLow = await apiJson(env, '/api/projects', {
+      method: 'POST', body: { prompt: '生成一个可以互动的瞭望台' },
+    })
+    expect(tooLow.status).toBe(429)
+    const prepared = await apiJson<{ project: Project }>(env, '/api/projects', {
+      method: 'POST', body: { sampleId: 'tide-clock' },
+    })
+    expect(prepared.status).toBe(201)
+    expect(prepared.data.project.versions[0].preparedSampleId).toBe('tide-clock')
+    expect(calls).toHaveLength(0)
   })
 
   it('shows the reset and keeps the last model call from starting a two-stage run', async () => {

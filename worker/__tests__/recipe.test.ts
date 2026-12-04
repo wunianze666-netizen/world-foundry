@@ -1036,7 +1036,9 @@ describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)',
     draft.caption = '炸击刻度'
     draft.control.label = '炸击刻度'
     draft.control.unit = '乱码单位'
-    draft.narratives[0].title = 'luminous'
+    draft.narratives[0].title = ''
+    draft.narratives[0].detail = ''
+    draft.layers[0].fill = 'palette.skyTop'
     const { ai, calls } = createScriptedAi([
       sampleObservatoryPlan,
       draft,
@@ -1068,6 +1070,8 @@ describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)',
     expect(latest.versions[0].title).toBe('云海上的天文星盘观测台')
     expect(latest.versions[0].html).toContain('拖动滑杆，观察画面随刻度变化。')
     expect(latest.versions[0].html).not.toMatch(/炸击|luminous|乱码单位/)
+    expect(calls).toHaveLength(2)
+    expect(latest.events.map(event => event.stage)).toEqual(['plan', 'build', 'verify', 'save'])
     expect(latest.versions[0].checks.every((c) => c.passed)).toBe(true)
     expect(calls[1].input.response_format).toEqual({
       type: 'json_schema',

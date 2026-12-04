@@ -155,6 +155,12 @@ function VersionDiagnostics({
         <dd>
           <time dateTime={version.createdAt}>{formatDateTime(version.createdAt)}</time>
         </dd>
+        {version.preparedSampleId ? (
+          <>
+            <dt>来源</dt>
+            <dd>预制馆藏示例</dd>
+          </>
+        ) : null}
         {version.model ? (
           <>
             <dt>模型</dt>

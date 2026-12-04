@@ -1,6 +1,6 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types'
-import type { Check, Event, Project, Stage, WorldVersion } from '../src/contract'
-import type { WorldPlan } from '../src/engine/schema'
+import type { Check, Event, Exhibit, Project, Stage, WorldVersion } from '../src/contract'
+import type { WorldPlan, WorldSpec } from '../src/engine/schema'
 import type { ProjectEventRow, ProjectRow, WorldVersionRow } from './types'
 
 const LOCK_TTL_MS = 60_000
@@ -61,18 +61,25 @@ export async function hydrateProject(db: D1Database, row: ProjectRow): Promise<P
       .all<ProjectEventRow>(),
   ])
 
-  const versions: WorldVersion[] = (versionsRes.results ?? []).map((v) => ({
-    id: v.id,
-    number: Number(v.number),
-    title: v.title,
-    summary: v.summary,
-    spec: safeParseJson<unknown>(v.spec_json, null),
-    html: v.html,
-    checks: safeParseJson<Check[]>(v.checks_json, []),
-    createdAt: v.created_at,
-    ...(v.model ? { model: v.model } : {}),
-    ...(v.repair_reason ? { repairReason: v.repair_reason } : {}),
-  }))
+  const versions: WorldVersion[] = (versionsRes.results ?? []).map((v) => {
+    const spec = safeParseJson<{ preparedSampleId?: unknown } | null>(v.spec_json, null)
+    const preparedSampleId = v.passed && !v.model && typeof spec?.preparedSampleId === 'string'
+      ? spec.preparedSampleId
+      : undefined
+    return {
+      id: v.id,
+      number: Number(v.number),
+      title: v.title,
+      summary: v.summary,
+      spec,
+      ...(preparedSampleId ? { preparedSampleId } : {}),
+      html: v.html,
+      checks: safeParseJson<Check[]>(v.checks_json, []),
+      createdAt: v.created_at,
+      ...(v.model ? { model: v.model } : {}),
+      ...(v.repair_reason ? { repairReason: v.repair_reason } : {}),
+    }
+  })
 
   const events: Event[] = (eventsRes.results ?? []).reverse().map((e) => ({
     stage: e.stage,
@@ -127,6 +134,41 @@ export async function createProject(
   const row = await getProjectRowForOwner(db, id, ownerId)
   if (!row) throw new Error('创建项目后未能读取持久化记录')
   return hydrateProject(db, row)
+}
+
+export async function createPreparedProject(
+  db: D1Database,
+  ownerId: string,
+  exhibit: Exhibit,
+  spec: WorldSpec,
+): Promise<Project> {
+  const projectId = generateId('proj')
+  const versionId = generateId('ver')
+  const now = new Date().toISOString()
+  await db.batch([
+    db.prepare(
+      `INSERT INTO projects
+       (id, owner_id, prompt, active_prompt, status, active_version_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'ready', ?, ?, ?)`,
+    ).bind(projectId, ownerId, exhibit.prompt, exhibit.prompt, versionId, now, now),
+    db.prepare(
+      `INSERT INTO world_versions
+       (id, project_id, number, title, summary, spec_json, html, checks_json, passed, created_at)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, 1, ?)`,
+    ).bind(
+      versionId, projectId, exhibit.title, exhibit.summary,
+      JSON.stringify({ ...spec, preparedSampleId: exhibit.id }),
+      exhibit.html, JSON.stringify(exhibit.checks), now,
+    ),
+    db.prepare(
+      `INSERT INTO project_events (project_id, stage, label, at)
+       VALUES (?, 'verify', ?, ?), (?, 'save', ?, ?)`,
+    ).bind(projectId, '馆藏示例已通过引擎检验。', now, projectId, '已将馆藏示例保存为第 1 版。', now),
+  ])
+
+  const project = await getProjectForOwner(db, projectId, ownerId)
+  if (!project) throw new Error('保存示例后无法读取作品。')
+  return project
 }
 
 async function commitStage(

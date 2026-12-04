@@ -26,6 +26,7 @@ import {
   commitRepairStage,
   commitSaveStage,
   createProject,
+  createPreparedProject,
   failProjectStage,
   getProjectForOwner,
   getProjectRowForOwner,
@@ -172,19 +173,36 @@ async function handleHealth(request: Request, env: Env): Promise<Response> {
   })
 }
 
+async function handlePreparedSample(request: Request, env: Env, sampleId: unknown): Promise<Response> {
+  if (sampleId !== 'tide-clock' && sampleId !== 'firefly-post') {
+    return errorResponse('请选择一个馆藏示例。', 400)
+  }
+  const session = await ensureOwnerSession(request, env.SESSION_SECRET)
+  const ipHash = await hashClientIp(request)
+  const creation = await consumeCreationQuota(env.DB, ipHash)
+  const headers = session.setCookie ? { 'Set-Cookie': session.setCookie } : undefined
+  if (!creation.allowed) {
+    return errorResponse(creation.reason ?? '新建作品次数已达上限。', 429, headers)
+  }
+
+  const { exhibits, exhibitSpecs } = await import('../src/engine/exhibits')
+  const exhibit = exhibits.find(item => item.id === sampleId)
+  const spec = exhibitSpecs.find(item => item.id === sampleId)
+  if (!exhibit || !spec) return errorResponse('馆藏示例暂时无法保存。', 503)
+  const project = await createPreparedProject(env.DB, session.ownerId, exhibit, spec)
+  return jsonResponse({ project }, 201, headers)
+}
+
 async function handleCreateProject(request: Request, env: Env): Promise<Response> {
   if (isSessionSecretMissing(env.REQUIRE_SIGNED_SESSION, env.SESSION_SECRET)) {
     return errorResponse('服务端要求签名会话但尚未配置 SESSION_SECRET。', 503)
   }
-  if (!isGenerationAvailable(env)) {
-    return errorResponse(
-      '实时生成模型尚未配置（缺少 Cloudflare Workers AI 绑定），当前仅支持体验内置展品。',
-      503,
-    )
-  }
-
   const parsed = await readJsonBody(request, false)
   if (!parsed.ok) return errorResponse(parsed.error, parsed.status)
+  if ('sampleId' in parsed.data) return handlePreparedSample(request, env, parsed.data.sampleId)
+  if (!isGenerationAvailable(env)) {
+    return errorResponse('实时生成暂时不可用，可以保存并试玩馆藏示例。', 503)
+  }
 
   const promptCheck = validatePromptText(parsed.data.prompt)
   if (!promptCheck.ok) return errorResponse(promptCheck.error, 400)

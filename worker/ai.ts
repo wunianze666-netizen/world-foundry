@@ -244,6 +244,55 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
      * "tint"：progress >= threshold 时切换为 activeFill，threshold ∈ [0.05, 1]，activeFill 必须是与基础色不同的 #RRGGBB。
      * 其他未使用的参数字段填 0 或 "" 即可。`
 
+const NAMED_PAINT: Readonly<Record<string, string>> = {
+  amber: '#FFBF00',
+  black: '#000000',
+  blue: '#0000FF',
+  cyan: '#00FFFF',
+  gold: '#FFD700',
+  navy: '#000080',
+  silver: '#C0C0C0',
+  teal: '#008080',
+  transparent: 'none',
+  white: '#FFFFFF',
+  yellow: '#FFFF00',
+}
+
+function modelObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizeRecipePresentation(payload: unknown): unknown {
+  if (!modelObject(payload)) return payload
+  const palette = modelObject(payload.palette) ? payload.palette : {}
+
+  function paint(value: unknown): unknown {
+    if (typeof value !== 'string') return value
+    const key = value.trim()
+    const paletteKey = key.replace(/^palette\./, '')
+    if (paletteKeys.includes(paletteKey) && typeof palette[paletteKey] === 'string') {
+      return palette[paletteKey]
+    }
+    const name = key.toLowerCase()
+    return Object.hasOwn(NAMED_PAINT, name) ? NAMED_PAINT[name] : key
+  }
+
+  return {
+    ...payload,
+    // These strings are written by the app anyway. Keep the model's real thresholds.
+    narratives: Array.isArray(payload.narratives)
+      ? payload.narratives.map(item => modelObject(item)
+        ? { ...item, title: '场景状态', detail: '观察控件引发的画面变化。' }
+        : item)
+      : payload.narratives,
+    layers: Array.isArray(payload.layers)
+      ? payload.layers.map(layer => modelObject(layer)
+        ? { ...layer, fill: paint(layer.fill), stroke: paint(layer.stroke), activeFill: paint(layer.activeFill) }
+        : layer)
+      : payload.layers,
+  }
+}
+
 function adaptModelCandidate(
   payload: unknown,
   prompt: string,
@@ -253,7 +302,7 @@ function adaptModelCandidate(
     return payload
   }
 
-  const compiled = compileRecipeToWorldSpec(payload)
+  const compiled = compileRecipeToWorldSpec(normalizeRecipePresentation(payload))
   if (compiled.ok) {
     return presentGeneratedWorld(compiled.spec, prompt)
   }
