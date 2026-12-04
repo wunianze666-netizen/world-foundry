@@ -10,6 +10,7 @@ export interface Env {
   AI?: Ai
   ASSETS?: AssetsFetcher
   AI_MODEL?: string
+  AI_PLAN_MODEL?: string
   DAILY_MODEL_QUOTA?: string
   PER_USER_HOURLY_QUOTA?: string
   PER_IP_HOURLY_QUOTA?: string

@@ -200,7 +200,7 @@ describe('World Foundry Worker API', () => {
         }
       },
     } as unknown as Ai
-    const response = await runPlanCall({ DB: db, AI: ai, AI_MODEL: model }, '制作一间夜里亮灯的邮局')
+    const response = await runPlanCall({ DB: db, AI: ai, AI_PLAN_MODEL: model }, '制作一间夜里亮灯的邮局')
     expect(response.model).toBe(model)
     expect(response.plan.visualLayers).toEqual(['窗灯逐一点亮的海边邮局'])
     expect(calls[0]).toMatchObject({

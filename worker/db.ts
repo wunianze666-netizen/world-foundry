@@ -243,7 +243,7 @@ export async function commitPlanStage(
     )
     .bind(JSON.stringify(plan), model, now, projectId, lockToken)
   const namedPlan = /[\p{L}\p{N}]/u.test(plan.title) ? `「${plan.title}」` : ''
-  await commitStage(db, projectId, lockToken, 'plan', `完成世界规划${namedPlan}（${plan.controlsPlan.length} 项控制设计）`, now, update)
+  await commitStage(db, projectId, lockToken, 'plan', `完成世界规划${namedPlan}（${plan.controlsPlan.length} 项控制设计，${model}）`, now, update)
 }
 
 export async function commitBuildStage(

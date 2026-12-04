@@ -298,7 +298,7 @@ export async function runPlanCall(
   if (!isGenerationAvailable(env) || !env.AI) {
     throw new ModelUnavailableError()
   }
-  const model = resolveAiModel(env)
+  const model = env.AI_PLAN_MODEL?.trim() || resolveAiModel(env)
   const userPrompt = previousSummary
     ? `用户原始/迭代创意：${prompt}\n已有版本概要：${previousSummary}\n请在此基础上规划一个全新可玩版本，输出 WorldPlan JSON。`
     : `用户创意：${prompt}\n请规划一个具有清晰机制与诗意视觉的微缩可玩世界，输出 WorldPlan JSON。`

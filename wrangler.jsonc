@@ -1,4 +1,4 @@
-﻿{
+{
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "world-foundry",
   "main": "worker/index.ts",
@@ -26,6 +26,7 @@
       "preview_urls": false,
       "vars": {
         "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "AI_PLAN_MODEL": "@cf/google/gemma-4-26b-a4b-it",
         "DAILY_MODEL_QUOTA": "16",
         "PER_USER_HOURLY_QUOTA": "6",
         "PER_IP_HOURLY_QUOTA": "12",
