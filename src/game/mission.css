@@ -440,7 +440,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 49% 52%;
+  object-position: 51% 50%;
   user-select: none;
   animation: mv-develop 0.62s ease-out both;
 }
@@ -530,28 +530,13 @@
   margin-top: 20px;
 }
 
-/* slider + confirm share one row so the commit sits beside the dial */
+/* slider + confirm: keep the dial full width; the commit sits right under it */
 .mv-control--pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    'head head'
-    'slider confirm';
-  align-items: center;
-  column-gap: 14px;
-  row-gap: 6px;
-}
-
-.mv-control--pair .mv-slider-head {
-  grid-area: head;
-}
-
-.mv-control--pair .mv-slider {
-  grid-area: slider;
+  gap: 6px;
 }
 
 .mv-control--pair .mv-confirm {
-  grid-area: confirm;
+  margin-top: 4px;
 }
 
 /* primary action — a tactile lamp switch */
@@ -929,7 +914,8 @@
     margin-top: 12px;
   }
 
-  .mv-action {
+  .mv-action,
+  .mv-confirm {
     width: 100%;
   }
 
@@ -1025,6 +1011,11 @@
   .mv-action {
     align-self: flex-start;
     min-width: 220px;
+  }
+
+  .mv-confirm {
+    align-self: flex-start;
+    min-width: 180px;
   }
 
   .mv-reveal-cap {

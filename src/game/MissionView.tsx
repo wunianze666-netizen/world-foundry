@@ -58,10 +58,8 @@ const TITLE = '退潮时分';
 const LENS = { x: 56.2, y: 13.2 } as const;
 /** Art frame aspect: height / width. */
 const FRAME_RATIO = 4 / 3;
-/** Beam sweep: CSS degrees (0 = right, 90 = down). Left sea → sky → right sea. */
+/** Normalisation origin for resting beam angles (CSS degrees, 0 = right, 90 = down). */
 const BEAM_FROM = 150;
-const BEAM_SPAN = 270;
-const CATCH_TOLERANCE = 7;
 
 /** Warm light sources in the art (lit windows, door lamp), % of left half. */
 const LIGHTS: ReadonlyArray<{ x: number; y: number; r: number }> = [
@@ -192,16 +190,17 @@ export function MissionView(props: MissionViewProps) {
   }, [controlKey]);
 
   // --- derived visual state (pure, no delay) -------------------------------
+  // Bearing values are compass degrees (0 = N, 90 = E); CSS rotation has
+  // 0 = right, so the beam really points where the dial reads: 065° lands on
+  // the north-east moon, 220° on the south-west reef, 315° on the far cliffs.
   const beamAngle =
     mode === 'bearing'
-      ? BEAM_FROM + t * BEAM_SPAN
+      ? (Number.isFinite(value) ? value : 0) - 90
       : hotspot
         ? angleTo(hotspot.x, hotspot.y)
         : angleTo(83.2, 7.4); // rest on the moon
-  const caught =
-    mode === 'bearing' && hotspot
-      ? Math.abs(beamAngle - angleTo(hotspot.x, hotspot.y)) <= CATCH_TOLERANCE
-      : false;
+  // All three bearings locked → the telescope hotspot appears: light path complete.
+  const caught = mode === 'bearing' && !!hotspot;
 
   const lit =
     mode === 'start'
