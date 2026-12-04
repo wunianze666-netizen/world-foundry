@@ -1,12 +1,13 @@
-import type { Project } from './contract'
+import type { GenerationBlock, Project } from './contract'
 
 interface Health {
   ok: boolean
   generation: boolean
+  newRunBlocked?: GenerationBlock
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly resetAt?: string) {
     super(message)
     this.name = 'ApiError'
   }
@@ -28,9 +29,10 @@ async function request<T>(path: string, signal?: AbortSignal, body?: object): Pr
     throw new ApiError('服务暂时不可用，请稍后重试。', response.status)
   }
   if (!response.ok) {
-    const payload: { error?: unknown } = await response.json()
+    const payload: { error?: unknown; resetAt?: unknown } = await response.json()
     const message = typeof payload.error === 'string' ? payload.error : '请求失败，请稍后重试。'
-    throw new ApiError(message, response.status)
+    const resetAt = typeof payload.resetAt === 'string' ? payload.resetAt : undefined
+    throw new ApiError(message, response.status, resetAt)
   }
 
   return response.json() as Promise<T>

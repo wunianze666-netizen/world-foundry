@@ -5,6 +5,11 @@ export const MAX_PROMPT_LEN = 400
 export type Stage = 'plan' | 'build' | 'verify' | 'repair' | 'save'
 export type ProjectStatus = 'running' | 'ready' | 'failed'
 
+export interface GenerationBlock {
+  message: string
+  resetAt?: string
+}
+
 export interface Check {
   id: string
   label: string

@@ -100,7 +100,7 @@ export function Stage({ display, retained, running, currentStage, booting, anima
               <small role="status">{runtimeState === 'ready' ? '已在浏览器中运行' : '预览运行出错'}</small>
             ) : null}
             {retained ? (
-              <p className="label__retained">新版本尚在生成或未通过检验，展台保留上一件已验证作品。</p>
+              <p className="label__retained">展台保留上一件已验证作品，可以继续操作。</p>
             ) : null}
           </div>
           {actions ? <div className="label__actions">{actions}</div> : null}

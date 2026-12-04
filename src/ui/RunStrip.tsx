@@ -24,7 +24,7 @@ export function RunStrip({ project, busy, stalled, inspectorOpen, onResume, onTo
         <h2 id="run-title" className="run__title">
           最近一次生成
         </h2>
-        <span className={`status status--${project.status}`}>{STATUS_LABEL[project.status]}</span>
+        <span className={`status status--${project.status}`}>{stalled ? '等待继续' : STATUS_LABEL[project.status]}</span>
       </div>
 
       <ol className="track" aria-label="本轮阶段">

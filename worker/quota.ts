@@ -1,6 +1,8 @@
 import type { D1Database } from '@cloudflare/workers-types'
 import type { Env } from './types'
 
+export const NEW_RUN_MODEL_CALLS = 2
+
 export interface QuotaLimits {
   dailyGlobalModelCalls: number
   hourlyOwnerModelCalls: number
@@ -11,6 +13,7 @@ export interface QuotaLimits {
 export interface QuotaCheckResult {
   allowed: boolean
   reason?: string
+  resetAt?: string
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -26,6 +29,11 @@ export function resolveQuotaLimits(env: Env): QuotaLimits {
     hourlyIpModelCalls: parsePositiveInt(env.PER_IP_HOURLY_QUOTA, 36),
     hourlyOwnerSteps: parsePositiveInt(env.PER_USER_HOURLY_STEPS, 120),
   }
+}
+
+export function quotaResetAt(now: Date, hours: 1 | 24): string {
+  const duration = hours * 60 * 60 * 1000
+  return new Date((Math.floor(now.getTime() / duration) + 1) * duration).toISOString()
 }
 
 function utcDayKey(now: Date): string {
@@ -80,9 +88,10 @@ async function incrementBucket(
 export async function checkModelQuotaAvailable(
   db: D1Database,
   env: Env,
-  ownerId: string,
+  ownerId: string | null,
   ipHash: string,
   now = new Date(),
+  requiredCalls = 1,
 ): Promise<QuotaCheckResult> {
   const limits = resolveQuotaLimits(env)
   const day = utcDayKey(now)
@@ -90,18 +99,22 @@ export async function checkModelQuotaAvailable(
 
   const [globalDay, ownerHour, ipHour] = await Promise.all([
     readBucketCounts(db, `global:day:${day}`),
-    readBucketCounts(db, `owner:${ownerId}:hour:${hour}`),
+    ownerId ? readBucketCounts(db, `owner:${ownerId}:hour:${hour}`) : { modelCalls: 0 },
     readBucketCounts(db, `ip:${ipHash}:hour:${hour}`),
   ])
 
-  if (globalDay.modelCalls >= limits.dailyGlobalModelCalls) {
-    return { allowed: false, reason: '公共模型每日总额度已用尽，请明日再试或先体验内置展品。' }
+  if (globalDay.modelCalls + requiredCalls > limits.dailyGlobalModelCalls) {
+    return {
+      allowed: false,
+      reason: requiredCalls > 1 ? '今日公开生成额度不足以开始一轮新生成。' : '今日公开生成额度已达上限。',
+      resetAt: quotaResetAt(now, 24),
+    }
   }
-  if (ownerHour.modelCalls >= limits.hourlyOwnerModelCalls) {
-    return { allowed: false, reason: '当前会话本小时生成额度已达上限，请稍后再试。' }
+  if (ownerHour.modelCalls + requiredCalls > limits.hourlyOwnerModelCalls) {
+    return { allowed: false, reason: '本浏览器会话的小时额度将超出上限。', resetAt: quotaResetAt(now, 1) }
   }
-  if (ipHour.modelCalls >= limits.hourlyIpModelCalls) {
-    return { allowed: false, reason: '当前网络本小时模型调用次数已达上限，请稍后再试。' }
+  if (ipHour.modelCalls + requiredCalls > limits.hourlyIpModelCalls) {
+    return { allowed: false, reason: '当前网络的小时额度将超出上限。', resetAt: quotaResetAt(now, 1) }
   }
   return { allowed: true }
 }
@@ -146,6 +159,7 @@ export async function consumeModelQuota(
   ownerId: string,
   ipHash: string,
   now = new Date(),
+  requiredCalls = 1,
 ): Promise<QuotaCheckResult> {
   const limits = resolveQuotaLimits(env)
   const day = utcDayKey(now)
@@ -157,8 +171,8 @@ export async function consumeModelQuota(
      INSERT INTO usage_quota (bucket_key, model_calls, step_calls, updated_at)
      SELECT bucket_key, 1, 0, ? FROM budgets
      WHERE NOT EXISTS (
-       SELECT 1 FROM budgets b JOIN usage_quota q ON q.bucket_key = b.bucket_key
-       WHERE q.model_calls >= b.cap
+       SELECT 1 FROM budgets b LEFT JOIN usage_quota q ON q.bucket_key = b.bucket_key
+       WHERE COALESCE(q.model_calls, 0) + ? > b.cap
      )
      ON CONFLICT(bucket_key) DO UPDATE SET
        model_calls = usage_quota.model_calls + 1,
@@ -167,13 +181,12 @@ export async function consumeModelQuota(
     `global:day:${day}`, limits.dailyGlobalModelCalls,
     `owner:${ownerId}:hour:${hour}`, limits.hourlyOwnerModelCalls,
     `ip:${ipHash}:hour:${hour}`, limits.hourlyIpModelCalls,
-    now.toISOString(),
+    now.toISOString(), requiredCalls,
   ).run()
 
   if (Number(result.meta.changes) === 3) return { allowed: true }
-  const availability = await checkModelQuotaAvailable(db, env, ownerId, ipHash, now)
-  return {
-    allowed: false,
-    reason: availability.reason ?? '当前模型配额暂不可用，请稍后再试。',
-  }
+  const availability = await checkModelQuotaAvailable(db, env, ownerId, ipHash, now, requiredCalls)
+  return availability.allowed
+    ? { allowed: false, reason: '当前模型配额暂不可用，请稍后再试。' }
+    : availability
 }

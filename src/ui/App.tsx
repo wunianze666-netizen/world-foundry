@@ -151,7 +151,9 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
   })
 
   const healthLabel =
-    foundry.generation === true
+    foundry.newRunBlocked
+      ? '等待额度刷新'
+      : foundry.generation === true
       ? '可提交生成'
       : foundry.generation === false
         ? '生成服务未开放'
@@ -236,7 +238,7 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
           <Stage
             display={display}
             retained={retained}
-            running={running && view.kind === 'project'}
+            running={running && foundry.busy && view.kind === 'project'}
             currentStage={latestStage}
             booting={foundry.booting}
             animate={acted}
@@ -294,6 +296,7 @@ export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: 
             busy={foundry.busy}
             generation={foundry.generation}
             healthChecked={foundry.healthChecked}
+            newRunBlocked={foundry.newRunBlocked}
             activeTitle={active?.title ?? (project ? (project.activePrompt ?? project.prompt).slice(0, 24) : null)}
           />
 

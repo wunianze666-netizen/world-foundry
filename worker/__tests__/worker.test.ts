@@ -583,6 +583,66 @@ describe('World Foundry Worker API', () => {
     // Confirm reload persists restored version
     const reloaded = await apiJson<{ project: Project }>(env, `/api/projects/${pid}`, { cookie })
     expect(reloaded.data.project.activeVersionId).toBe(v1Id)
+    expect(extractCookiePair(reloaded.headers.get('Set-Cookie'))).toBe(cookie)
+    expect(reloaded.headers.get('Set-Cookie')).toContain('Max-Age=2592000')
+  })
+
+  it('shows the reset and keeps the last model call from starting a two-stage run', async () => {
+    const { db, sqlite } = createTestD1()
+    const { ai, calls } = createScriptedAi([samplePlan])
+    const env: Env = { DB: db, AI: ai, DAILY_MODEL_QUOTA: '1' }
+
+    const health = await apiJson<{ generation: boolean; newRunBlocked?: { resetAt: string } }>(env, '/api/health')
+    expect(health.data.generation).toBe(true)
+    expect(health.data.newRunBlocked?.resetAt).toMatch(/T00:00:00\.000Z$/)
+    const blocked = await apiJson<{ resetAt: string }>(env, '/api/projects', {
+      method: 'POST', body: { prompt: '生成一个可交互的观星台' },
+    })
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers.has('retry-after')).toBe(true)
+    expect(blocked.data.resetAt).toBe(health.data.newRunBlocked?.resetAt)
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM projects').get()?.n).toBe(0)
+
+    env.DAILY_MODEL_QUOTA = '2'
+    const created = await apiJson<{ project: Project }>(env, '/api/projects', {
+      method: 'POST', body: { prompt: '生成一个可交互的观星台' },
+    })
+    expect(created.status).toBe(201)
+    const cookie = extractCookiePair(created.headers.get('Set-Cookie'))
+    const path = '/api/projects/' + created.data.project.id
+    env.DAILY_MODEL_QUOTA = '1'
+    const blockedStep = await apiJson(env, path + '/step', { method: 'POST', cookie })
+    expect(blockedStep.status).toBe(429)
+    expect(calls).toHaveLength(0)
+    const reloaded = await apiJson<{ project: Project }>(env, path, { cookie })
+    expect(reloaded.data.project.nextStage).toBe('plan')
+    expect(reloaded.data.project.status).toBe('running')
+  })
+
+  it('resumes a temporarily unavailable builder without replanning or failing the project', async () => {
+    const { db } = createTestD1()
+    const { ai, calls } = createScriptedAi([samplePlan, new Error('upstream unavailable'), fireflyPostSpec])
+    const env: Env = { DB: db, AI: ai }
+    const created = await apiJson<{ project: Project }>(env, '/api/projects', {
+      method: 'POST', body: { prompt: '制作一间夜晚亮灯的邮局' },
+    })
+    const cookie = extractCookiePair(created.headers.get('Set-Cookie'))
+    const path = '/api/projects/' + created.data.project.id
+    const step = () => apiJson<{ project: Project }>(env, path + '/step', { method: 'POST', cookie })
+    const planned = await step()
+    expect(planned.data.project.nextStage).toBe('build')
+    expect((await step()).status).toBe(503)
+    const paused = await apiJson<{ project: Project }>(env, path, { cookie })
+    expect(paused.data.project.status).toBe('running')
+    expect(paused.data.project.nextStage).toBe('build')
+    expect(paused.data.project.events.map(event => event.stage)).toEqual(['plan'])
+
+    expect((await step()).data.project.nextStage).toBe('verify')
+    await step()
+    const completed = await step()
+    expect(completed.data.project.status).toBe('ready')
+    expect(completed.data.project.events.map(event => event.stage)).toEqual(['plan', 'build', 'verify', 'save'])
+    expect(calls).toHaveLength(3)
   })
 
   it('enforces bounded public model quota and returns 429 when exceeded', async () => {
@@ -622,6 +682,19 @@ describe('World Foundry Worker API', () => {
     })
     expect(blockedCreate.status).toBe(429)
     expect(blockedCreate.data.error).toContain('上限')
+
+    const path = `/api/projects/${pid}`
+    const action = { method: 'POST', cookie, ip: '203.0.113.10' }
+    await apiJson(env, path + '/step', action)
+    const saved = await apiJson<{ project: Project }>(env, path + '/step', action)
+    expect(saved.data.project.status).toBe('ready')
+    const blockedRevision = await apiJson(env, path + '/step', {
+      ...action, body: { prompt: '增加一扇可以点亮的窗户' },
+    })
+    expect(blockedRevision.status).toBe(429)
+    const retained = await apiJson<{ project: Project }>(env, path, { cookie })
+    expect(retained.data.project.status).toBe('ready')
+    expect(retained.data.project.activeVersionId).toBe(saved.data.project.activeVersionId)
   })
 
   it('guards concurrent stage transitions with optimistic lock (409) and recovers from malformed build JSON via repair', async () => {

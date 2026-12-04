@@ -4,12 +4,14 @@ import { verifyWorld } from '../src/engine/verify'
 import {
   isGenerationAvailable,
   ModelCallError,
+  ModelTemporarilyUnavailableError,
   ModelUnavailableError,
   runBuildCall,
   runPlanCall,
   runRepairCall,
 } from './ai'
 import {
+  buildOwnerSetCookieHeader,
   ensureOwnerSession,
   hashClientIp,
   isSessionSecretMissing,
@@ -32,7 +34,14 @@ import {
   restoreProjectVersion,
   commitVerifyStage,
 } from './db'
-import { checkModelQuotaAvailable, consumeCreationQuota, consumeModelQuota, consumeStepQuota } from './quota'
+import {
+  checkModelQuotaAvailable,
+  consumeCreationQuota,
+  consumeModelQuota,
+  consumeStepQuota,
+  NEW_RUN_MODEL_CALLS,
+  type QuotaCheckResult,
+} from './quota'
 import type { Env } from './types'
 
 const MAX_BODY_BYTES = 16_384
@@ -58,6 +67,15 @@ function errorResponse(
   extraHeaders?: Record<string, string>,
 ): Response {
   return jsonResponse({ error: message }, status, extraHeaders)
+}
+
+function quotaResponse(quota: QuotaCheckResult, cookie?: string): Response {
+  const headers: Record<string, string> = {}
+  if (cookie) headers['Set-Cookie'] = cookie
+  if (quota.resetAt) {
+    headers['Retry-After'] = String(Math.max(1, Math.ceil((Date.parse(quota.resetAt) - Date.now()) / 1000)))
+  }
+  return jsonResponse({ error: quota.reason ?? '暂时无法继续生成。', resetAt: quota.resetAt }, 429, headers)
 }
 
 async function readJsonBody(
@@ -131,7 +149,7 @@ function parseOptionalJson<T>(raw: string | null): T | null {
   }
 }
 
-async function handleHealth(env: Env): Promise<Response> {
+async function handleHealth(request: Request, env: Env): Promise<Response> {
   const dbOk = await checkDatabaseHealth(env.DB)
   const sessionReady = !isSessionSecretMissing(env.REQUIRE_SIGNED_SESSION, env.SESSION_SECRET)
   const generation = dbOk && sessionReady && isGenerationAvailable(env)
@@ -141,7 +159,17 @@ async function handleHealth(env: Env): Promise<Response> {
       503,
     )
   }
-  return jsonResponse({ ok: true, generation }, 200)
+  if (!generation) return jsonResponse({ ok: true, generation }, 200)
+  const [ownerId, ipHash] = await Promise.all([
+    readOwnerCookie(request, env.SESSION_SECRET),
+    hashClientIp(request),
+  ])
+  const quota = await checkModelQuotaAvailable(env.DB, env, ownerId, ipHash, new Date(), NEW_RUN_MODEL_CALLS)
+  return jsonResponse({
+    ok: true,
+    generation,
+    ...(quota.allowed ? {} : { newRunBlocked: { message: quota.reason ?? '当前生成额度不足。', resetAt: quota.resetAt } }),
+  })
 }
 
 async function handleCreateProject(request: Request, env: Env): Promise<Response> {
@@ -163,14 +191,8 @@ async function handleCreateProject(request: Request, env: Env): Promise<Response
 
   const session = await ensureOwnerSession(request, env.SESSION_SECRET)
   const ipHash = await hashClientIp(request)
-  const quota = await checkModelQuotaAvailable(env.DB, env, session.ownerId, ipHash)
-  if (!quota.allowed) {
-    return errorResponse(
-      quota.reason ?? '请求额度已用尽，请稍后再试。',
-      429,
-      session.setCookie ? { 'Set-Cookie': session.setCookie } : undefined,
-    )
-  }
+  const quota = await checkModelQuotaAvailable(env.DB, env, session.ownerId, ipHash, new Date(), NEW_RUN_MODEL_CALLS)
+  if (!quota.allowed) return quotaResponse(quota, session.setCookie)
 
   const creation = await consumeCreationQuota(env.DB, ipHash)
   if (!creation.allowed) {
@@ -200,7 +222,8 @@ async function handleGetProject(request: Request, env: Env, projectId: string): 
   if (!project) {
     return errorResponse('未找到该项目或无权访问。', 404)
   }
-  return jsonResponse({ project }, 200)
+  const ownerCookie = await buildOwnerSetCookieHeader(ownerId, request, env.SESSION_SECRET)
+  return jsonResponse({ project }, 200, { 'Set-Cookie': ownerCookie })
 }
 
 async function handleStepProject(request: Request, env: Env, projectId: string): Promise<Response> {
@@ -243,6 +266,9 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
       }
       const promptCheck = validatePromptText(bodyResult.data.prompt)
       if (!promptCheck.ok) return errorResponse(promptCheck.error, 400)
+      const ipHash = await hashClientIp(request)
+      const quota = await checkModelQuotaAvailable(env.DB, env, ownerId, ipHash, new Date(), NEW_RUN_MODEL_CALLS)
+      if (!quota.allowed) return quotaResponse(quota)
       const started = await beginRevision(env.DB, row.id, ownerId, promptCheck.prompt)
       if (!started) {
         return errorResponse('当前项目正在运行或已达到版本上限，请稍后重试或新建作品。', 409)
@@ -273,10 +299,11 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
   try {
     if (needsModel) {
       const ipHash = await hashClientIp(request)
-      const quota = await consumeModelQuota(env.DB, env, ownerId, ipHash)
+      const requiredCalls = stage === 'plan' ? NEW_RUN_MODEL_CALLS : 1
+      const quota = await consumeModelQuota(env.DB, env, ownerId, ipHash, new Date(), requiredCalls)
       if (!quota.allowed) {
         await releaseStageLock(env.DB, row.id, lockToken)
-        return errorResponse(quota.reason ?? '模型调用额度已用尽，请稍后再试。', 429)
+        return quotaResponse(quota)
       }
     }
 
@@ -373,6 +400,10 @@ async function handleStepProject(request: Request, env: Env, projectId: string):
     }
     return jsonResponse({ project: updated }, 200)
   } catch (err) {
+    if (err instanceof ModelTemporarilyUnavailableError) {
+      await releaseStageLock(env.DB, row.id, lockToken)
+      return errorResponse(err.message, 503)
+    }
     if (err instanceof ModelUnavailableError) {
       await releaseStageLock(env.DB, row.id, lockToken)
       return errorResponse(err.message, 503)
@@ -438,7 +469,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
   if (pathname === '/api/health') {
     if (method !== 'GET') return errorResponse('Method Not Allowed', 405)
-    return handleHealth(env)
+    return handleHealth(request, env)
   }
 
   if (pathname === '/api/projects') {

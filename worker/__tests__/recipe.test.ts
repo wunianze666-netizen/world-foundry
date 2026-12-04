@@ -1030,9 +1030,16 @@ describe('Flat WorldRecipe Schema & Deterministic Compiler', () => {
 describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)', () => {
   it('runs PLAN -> BUILD (with flat RECIPE_SCHEMA) -> VERIFY -> SAVE for both slider and button recipes', async () => {
     const db = createTestD1()
+    const draft = structuredClone(observatorySliderRecipe)
+    draft.title = ':云海星裔坞'
+    draft.summary = '炸击开关后图雾呈现'
+    draft.caption = '炸击刻度'
+    draft.control.label = '炸击刻度'
+    draft.control.unit = '乱码单位'
+    draft.narratives[0].title = 'luminous'
     const { ai, calls } = createScriptedAi([
       sampleObservatoryPlan,
-      observatorySliderRecipe,
+      draft,
       sampleDrumPlan,
       rainDrumButtonRecipe,
     ])
@@ -1058,7 +1065,9 @@ describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)',
     }
     expect(latest.status).toBe('ready')
     expect(latest.versions).toHaveLength(1)
-    expect(latest.versions[0].title).toBe('云海天文星盘')
+    expect(latest.versions[0].title).toBe('云海上的天文星盘观测台')
+    expect(latest.versions[0].html).toContain('拖动滑杆，观察画面随刻度变化。')
+    expect(latest.versions[0].html).not.toMatch(/炸击|luminous|乱码单位/)
     expect(latest.versions[0].checks.every((c) => c.passed)).toBe(true)
     expect(calls[1].input.response_format).toEqual({
       type: 'json_schema',
@@ -1082,7 +1091,7 @@ describe('Worker API Recipe Pipeline (PLAN -> BUILD -> VERIFY -> max 1 REPAIR)',
     }
     expect(latest.status).toBe('ready')
     expect(latest.versions).toHaveLength(2)
-    expect(latest.versions[1].title).toBe('雨林青铜雨鼓')
+    expect(latest.versions[1].title).toBe('三击成雨的雨林青铜雨鼓')
     expect(latest.versions[1].checks.every((c) => c.passed)).toBe(true)
     expect(latest.activeVersionId).toBe(latest.versions[1].id)
   })

@@ -1,7 +1,8 @@
 import { useId, type FormEvent, type KeyboardEvent } from 'react'
 import type { Generation } from './useFoundry'
 
-import { MAX_PROMPT_LEN, MIN_PROMPT_LEN } from '../contract'
+import { MAX_PROMPT_LEN, MIN_PROMPT_LEN, type GenerationBlock } from '../contract'
+import { quotaMessage } from './format'
 
 export const COMPOSER_INPUT_ID = 'composer-input'
 
@@ -14,6 +15,7 @@ interface ComposerProps {
   busy: boolean
   generation: Generation
   healthChecked: boolean
+  newRunBlocked: GenerationBlock | null
   activeTitle: string | null
 }
 
@@ -26,11 +28,12 @@ export function Composer({
   busy,
   generation,
   healthChecked,
+  newRunBlocked,
   activeTitle,
 }: ComposerProps) {
   const hintId = useId()
   const trimmed = value.trim()
-  const disabledByService = generation === false
+  const disabledByService = generation === false || newRunBlocked !== null
   const canSubmit = trimmed.length >= MIN_PROMPT_LEN && !busy && !disabledByService
 
   const submit = (event: FormEvent) => {
@@ -46,7 +49,8 @@ export function Composer({
   }
 
   let hint = 'Ctrl / ⌘ + Enter 生成新作品。生成后自动检验，未通过检验的版本不会上展。'
-  if (disabledByService) hint = '生成服务当前未开放。左侧馆藏展品仍可完整操作与检阅。'
+  if (newRunBlocked) hint = quotaMessage(newRunBlocked.message, newRunBlocked.resetAt)
+  else if (disabledByService) hint = '生成服务当前未开放。左侧馆藏展品仍可完整操作与检阅。'
   else if (trimmed.length > 0 && trimmed.length < MIN_PROMPT_LEN) hint = `请至少输入 ${MIN_PROMPT_LEN} 个字符。`
   else if (healthChecked && generation === null) hint = '暂时无法确认生成服务状态，仍可尝试提交；失败时会显示原因。'
 

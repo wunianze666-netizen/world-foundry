@@ -1,4 +1,4 @@
-﻿import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import type { D1Database } from '@cloudflare/workers-types'
 import { expect, it } from 'vitest'
 import { consumeModelQuota } from '../quota'
@@ -33,6 +33,7 @@ it('charges only the winner of a concurrent last-slot request', async () => {
       consumeModelQuota(db, env, 'owner-two', 'ip-two', now),
     ])
     expect(outcomes.map(result => result.allowed)).toEqual([true, false])
+    expect(outcomes[1].resetAt).toBe('2026-12-04T00:00:00.000Z')
     expect(
       sqlite.prepare('SELECT bucket_key, model_calls FROM usage_quota ORDER BY bucket_key').all(),
     ).toEqual([
@@ -40,6 +41,9 @@ it('charges only the winner of a concurrent last-slot request', async () => {
       { bucket_key: 'ip:ip-one:hour:2026-12-03T17', model_calls: 1 },
       { bucket_key: 'owner:owner-one:hour:2026-12-03T17', model_calls: 1 },
     ])
+    const nextDay = new Date('2026-12-04T00:00:00.000Z')
+    expect((await consumeModelQuota(db, env, 'owner-two', 'ip-two', nextDay)).allowed).toBe(true)
+
   } finally {
     sqlite.close()
   }

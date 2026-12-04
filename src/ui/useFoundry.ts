@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../client'
-import type { Project } from '../contract'
+import { api, ApiError } from '../client'
+import type { GenerationBlock, Project } from '../contract'
+import { quotaMessage } from './format'
 import { driveProject, isAbortError, isConflict, statusOf } from './runLoop'
 
 const STORAGE_KEY = 'world-foundry:last-project-id'
@@ -47,6 +48,7 @@ function forget(): void {
 }
 
 function messageOf(error: unknown): string {
+  if (error instanceof ApiError && error.resetAt) return quotaMessage(error.message, error.resetAt)
   if (error instanceof Error && error.name === 'TimeoutError') {
     return '请求超时。已保留当前展品，可以重试。'
   }
@@ -64,6 +66,7 @@ export interface Foundry {
   notice: string | null
   generation: Generation
   healthChecked: boolean
+  newRunBlocked: GenerationBlock | null
   /** Project is still `running` server-side but no loop is active (step cap reached or error). */
   stalled: boolean
   create(prompt: string): void
@@ -83,6 +86,7 @@ export function useFoundry(): Foundry {
   const [notice, setNotice] = useState<string | null>(null)
   const [generation, setGeneration] = useState<Generation>(null)
   const [healthChecked, setHealthChecked] = useState(false)
+  const [newRunBlocked, setNewRunBlocked] = useState<GenerationBlock | null>(null)
 
   const controllerRef = useRef<AbortController | null>(null)
   const projectRef = useRef<Project | null>(null)
@@ -199,20 +203,38 @@ export function useFoundry(): Foundry {
     [accept],
   )
 
-  // Health probe: failure never blocks the two built-in exhibits.
+  // Recheck after a run and at the advertised reset. GET health never calls a model.
   useEffect(() => {
+    if (activity !== null) return
     const controller = new AbortController()
-    api
-      .health(controller.signal)
-      .then((health) => setGeneration(health.generation))
-      .catch(() => {
-        if (!controller.signal.aborted) setGeneration(null)
-      })
-      .finally(() => {
+    let resetTimer: ReturnType<typeof setTimeout> | undefined
+
+    async function probe() {
+      try {
+        const health = await api.health(controller.signal)
+        if (controller.signal.aborted) return
+        setGeneration(health.generation)
+        setNewRunBlocked(health.newRunBlocked ?? null)
+        const nextReset = Date.parse(health.newRunBlocked?.resetAt ?? '')
+        if (Number.isFinite(nextReset)) {
+          resetTimer = setTimeout(probe, Math.max(30_000, nextReset - Date.now() + 800))
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return
+        setGeneration(statusOf(error) === 503 ? false : null)
+        setNewRunBlocked(null)
+        resetTimer = setTimeout(probe, 60_000)
+      } finally {
         if (!controller.signal.aborted) setHealthChecked(true)
-      })
-    return () => controller.abort()
-  }, [])
+      }
+    }
+
+    void probe()
+    return () => {
+      controller.abort()
+      if (resetTimer !== undefined) clearTimeout(resetTimer)
+    }
+  }, [activity])
 
   // Resume the latest project (ownership enforced by the server's signed cookie).
   useEffect(() => {
@@ -236,6 +258,7 @@ export function useFoundry(): Foundry {
     notice,
     generation,
     healthChecked,
+    newRunBlocked,
     stalled: !busy && project?.status === 'running',
     create: (prompt) => void perform({ kind: 'create', prompt }),
     revise: (prompt) => void perform({ kind: 'revise', prompt }),

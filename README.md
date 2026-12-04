@@ -22,7 +22,7 @@ with `sandbox="allow-scripts"`. The server generates and verifies bounded world 
 before compiling self-contained HTML. The HTML includes its own keyboard-accessible main
 control and CSP, and embeds no external resources.
 
-- `GET /api/health` returns `{ ok: boolean, generation: boolean }`.
+- `GET /api/health` reports availability and the next quota reset when a new run is blocked. It makes no model calls and does not create anonymous sessions.
 - `POST /api/projects` accepts `{ prompt: string }` and returns `{ project: Project }`.
 - `GET /api/projects/:id` returns the owner's `{ project: Project }`.
 - `POST /api/projects/:id/step` completes the next stage and returns `{ project: Project }`.
@@ -73,3 +73,26 @@ npm run dev:worker
 Open http://127.0.0.1:8787. Both exhibits run with the offline configuration.
 The same Worker serves the built interface and its API. Hosted generation uses the
 production AI binding and enforces project, session, network, and daily limits.
+
+
+## Continuity and limits
+
+Production allows 16 model calls per UTC day, six per browser session per UTC
+hour, and 12 per network per UTC hour. The daily window resets at 00:00 UTC
+(08:00 Beijing time). A new generation or revision needs room for planning and
+construction. A failed verification can take one additional repair call.
+The workshop shows when a blocked quota refreshes. The Workers AI account has
+its own usage limits and can also be shared with other apps.
+
+Temporary provider failures and rate limits leave the pending stage in D1,
+alongside the last verified version. Visitors can resume after service or quota
+recovers. A successful project read renews the browser's anonymous cookie for
+30 days, so keep the production signing secret and D1 binding stable across
+deployments. This release uses hand-written control instructions and the visitor's
+title wording on new artifacts. Model output continues to produce the scene and
+its interaction rules.
+
+Run `npm test` and `npm run build` before a release. After deploying, run
+`npm run smoke` against the public URL for a no-inference check. Routine quota
+resets require no deploy. Provider lifecycle changes are handled by reviewing
+`AI_PLAN_MODEL` and `AI_MODEL` in `wrangler.jsonc`.

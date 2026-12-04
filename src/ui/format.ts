@@ -1,5 +1,10 @@
 import type { Check, Event, Project, Stage, WorldVersion } from '../contract'
 
+export function quotaMessage(message: string, resetAt?: string): string {
+  if (!resetAt || !Number.isFinite(Date.parse(resetAt))) return message
+  return `${message} ${dateTimeFormat.format(new Date(resetAt))} 自动刷新额度。`
+}
+
 export const STAGES: readonly Stage[] = ['plan', 'build', 'verify', 'repair', 'save']
 
 export const STAGE_LABEL: Record<Stage, string> = {

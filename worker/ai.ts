@@ -20,6 +20,7 @@ import {
   RECIPE_STAGE_WIDTH,
 } from './recipe'
 import type { Env } from './types'
+import { presentGeneratedWorld, promptTitle } from './world-copy'
 
 export const DEFAULT_AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 const MAX_RAW_MODEL_CHARS = 64_000
@@ -45,6 +46,13 @@ export class ModelCallError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ModelCallError'
+  }
+}
+
+export class ModelTemporarilyUnavailableError extends ModelCallError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ModelTemporarilyUnavailableError'
   }
 }
 
@@ -140,7 +148,7 @@ async function requestStructuredOutput(
         inference,
         new Promise<never>((_, reject) => {
           timer = setTimeout(
-            () => reject(new ModelCallError('模型响应超时，请稍后重试。')),
+            () => reject(new ModelTemporarilyUnavailableError('模型响应超时，已保留当前生成进度。')),
             MODEL_TIMEOUT_MS,
           )
         }),
@@ -150,7 +158,7 @@ async function requestStructuredOutput(
     }
   } catch (err) {
     if (err instanceof ModelCallError) throw err
-    throw new ModelCallError('模型服务暂时无法响应，请稍后重试。')
+    throw new ModelTemporarilyUnavailableError('模型服务暂时无法响应，已保留当前生成进度。')
   }
 }
 
@@ -238,7 +246,7 @@ const RECIPE_BUILD_SYSTEM_PROMPT = `你是 World Foundry 的微缩交互世界�
 
 function adaptModelCandidate(
   payload: unknown,
-  fallbackTitle?: string,
+  prompt: string,
 ): unknown {
   // Retain safe read compatibility for historical full WorldSpec drafts/unit fixtures.
   if (isLegacyWorldSpecCandidate(payload)) {
@@ -247,13 +255,9 @@ function adaptModelCandidate(
 
   const compiled = compileRecipeToWorldSpec(payload)
   if (compiled.ok) {
-    return compiled.spec
+    return presentGeneratedWorld(compiled.spec, prompt)
   }
 
-  const rawTitle =
-    typeof (payload as Record<string, unknown> | null)?.title === 'string'
-      ? String((payload as Record<string, unknown>).title).trim().slice(0, 48)
-      : undefined
   const issueSummary = compiled.issues
     .slice(0, 6)
     .map((issue) => `${issue.path}: ${issue.message}`)
@@ -263,7 +267,7 @@ function adaptModelCandidate(
     _recipeError: issueSummary || '世界配方校验失败',
     _recipeIssues: compiled.issues.slice(0, 12),
     _previousRecipe: payload,
-    ...(rawTitle || fallbackTitle ? { title: rawTitle || fallbackTitle } : {}),
+    title: promptTitle(prompt),
   }
 }
 
@@ -350,13 +354,13 @@ export async function runBuildCall(
       specCandidate: {
         _parseError: extracted.reason,
         _rawPreview: extracted.rawText,
-        title: plan.title,
+        title: promptTitle(prompt),
       },
       model,
     }
   }
   return {
-    specCandidate: adaptModelCandidate(extracted.value, plan.title),
+    specCandidate: adaptModelCandidate(extracted.value, prompt),
     model,
   }
 }
@@ -426,7 +430,7 @@ export async function runRepairCall(
     }
   }
   return {
-    specCandidate: adaptModelCandidate(extracted.value, plan?.title),
+    specCandidate: adaptModelCandidate(extracted.value, prompt),
     model,
     repairReason,
   }
