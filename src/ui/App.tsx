@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { exhibits } from '../engine/exhibits'
 import { COMPOSER_INPUT_ID, Composer } from './Composer'
 import { Record, Tally } from './Record'
@@ -7,6 +7,7 @@ import { SpecimenTray } from './SpecimenTray'
 import { Stage, type Display } from './Stage'
 import { activeVersion, currentRunEvents, downloadVersionHtml, isApproved } from './format'
 import { useFoundry } from './useFoundry'
+import './styles.css'
 
 type View = { kind: 'project' } | { kind: 'exhibit'; id: string }
 
@@ -16,11 +17,11 @@ function focusComposer() {
   document.getElementById(COMPOSER_INPUT_ID)?.focus()
 }
 
-export function App() {
+export function App({ initialPrompt = '', onPlay }: { initialPrompt?: string; onPlay?(): void }) {
   const foundry = useFoundry()
   const { project } = foundry
 
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(initialPrompt)
   const [view, setView] = useState<View>(() =>
     exhibits[0] ? { kind: 'exhibit', id: exhibits[0].id } : { kind: 'project' },
   )
@@ -192,7 +193,9 @@ export function App() {
           <span className="brand__lens" aria-hidden="true" />
           世界铸造台
         </h1>
-        <p className="topbar__desc">描述一个世界，亲手试试。</p>
+        {onPlay ? (
+          <button type="button" className="btn btn--small btn--quiet" onClick={onPlay}>返回潮汐任务</button>
+        ) : null}
         <button type="button" className="topbar__jump btn btn--small btn--primary" onClick={focusComposer}>
           新建作品
         </button>
