@@ -1,17 +1,28 @@
-import { useId, type CSSProperties } from 'react';
+import { useId, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import './mission.css';
 
 /**
- * 退潮时分 — mission view.
+ * 退潮时分 — mission view (round 2).
  *
  * Pure presentational component: no game logic, no timers, no dependencies.
  * Every visual state (night veil, tide water, telescope beam, window glow,
- * sea glints) is derived synchronously from props.
+ * sea glints, discovery reveal) is derived synchronously from props; the only
+ * motion is CSS transitions/animations that start the moment props change.
  *
  * Artwork: /exhibit-covers.webp (1536x1024). Only the left half (768x1024,
  * aspect 3:4 — the miniature coast + teal observatory) is shown. Hotspot x/y
  * are percentages of that left half.
+ *
+ * Discovery: when `discovery` is passed, its picture replaces the diorama
+ * inside the same figure with a ~600ms CSS iris reveal that opens from the
+ * last hotspot the player pressed. Controls stay live throughout.
  */
+
+export interface MissionDiscovery {
+  title: string;
+  detail: string;
+  src: string;
+}
 
 export interface MissionViewProps {
   headline: string;
@@ -32,6 +43,12 @@ export interface MissionViewProps {
   onHotspot(): void;
   onForge(): void;
   readyToAdvance?: boolean;
+  /** Real artwork revealed in the stage (e.g. the retrieved compass). */
+  discovery?: MissionDiscovery;
+  /** Field-notebook text for stages where a recorded clue matters. */
+  note?: string;
+  /** Optional lightweight hint request. */
+  onHint?(): void;
 }
 
 const ART_SRC = '/exhibit-covers.webp';
@@ -86,11 +103,11 @@ function angleTo(x: number, y: number): number {
 
 const SLIDER_NAME: Record<'tide' | 'bearing' | 'signal', string> = {
   tide: '潮位',
-  bearing: '镜筒方位',
-  signal: '灯光亮度',
+  bearing: '方位',
+  signal: '光强',
 };
 
-const pad2 = (n: number) => String(Math.max(0, Math.round(n))).padStart(2, '0');
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled])';
 
 export function MissionView(props: MissionViewProps) {
   const {
@@ -112,16 +129,67 @@ export function MissionView(props: MissionViewProps) {
     onHotspot,
     onForge,
     readyToAdvance,
+    discovery,
+    note,
+    onHint,
   } = props;
 
   const uid = useId();
   const sliderId = `${uid}-slider`;
   const headlineId = `${uid}-headline`;
   const instructionId = `${uid}-instruction`;
+  const discoveryId = `${uid}-discovery`;
 
-  const isSlider = (mode === 'tide' || mode === 'bearing' || mode === 'signal') && !hotspot && !readyToAdvance;
+  const rootRef = useRef<HTMLElement>(null);
+  const controlRef = useRef<HTMLDivElement>(null);
+  const hotspotRef = useRef<HTMLButtonElement>(null);
+  /** Last hotspot position: the discovery iris opens from where the player reached. */
+  const lastSpot = useRef({ x: 50, y: 72 });
+  if (hotspot) lastSpot.current = { x: hotspot.x, y: hotspot.y };
+
+  const isSlider =
+    (mode === 'tide' || mode === 'bearing' || mode === 'signal') && !hotspot && !readyToAdvance;
+  const hasConfirm = isSlider && !!actionLabel && mode !== 'tide';
   const span = max - min;
   const t = clamp01(span === 0 ? 0 : (value - min) / span);
+
+  // --- focus continuity --------------------------------------------------
+  // When the control area swaps (slider → hotspot → continue button …) the
+  // focused element unmounts. Hand focus to the next meaningful control so
+  // keyboard and screen-reader players never fall back to <body>.
+  const controlKey = `${mode}|${chapter}|${isSlider}|${hotspot ? 1 : 0}|${readyToAdvance ? 1 : 0}`;
+  const prevKey = useRef(controlKey);
+  const focusWasInside = useRef(false);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onIn = () => {
+      focusWasInside.current = true;
+    };
+    const onOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && !root.contains(next)) focusWasInside.current = false;
+    };
+    root.addEventListener('focusin', onIn);
+    root.addEventListener('focusout', onOut);
+    return () => {
+      root.removeEventListener('focusin', onIn);
+      root.removeEventListener('focusout', onOut);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevKey.current === controlKey) return;
+    prevKey.current = controlKey;
+    const root = rootRef.current;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || !root?.contains(active);
+    if (!focusWasInside.current || !lost) return;
+    const target =
+      hotspotRef.current ?? controlRef.current?.querySelector<HTMLElement>(FOCUSABLE) ?? null;
+    target?.focus({ preventScroll: true });
+  }, [controlKey]);
 
   // --- derived visual state (pure, no delay) -------------------------------
   const beamAngle =
@@ -154,19 +222,31 @@ export function MissionView(props: MissionViewProps) {
     '--beam': `${beamAngle.toFixed(2)}deg`,
     '--lens-x': `${LENS.x}%`,
     '--lens-y': `${LENS.y}%`,
+    '--rx': `${lastSpot.current.x}%`,
+    '--ry': `${lastSpot.current.y}%`,
   } as CSSProperties;
 
   const fillStyle = { '--fill': `${(t * 100).toFixed(2)}%` } as CSSProperties;
-
-  const chapterLabel = total > 0 ? `${pad2(chapter)} / ${pad2(total)}` : '';
+  const showChapter = total > 0 && chapter > 0;
 
   return (
-    <main className="mv" data-mode={mode} data-caught={caught || undefined}>
+    <main
+      ref={rootRef}
+      className="mv"
+      data-mode={mode}
+      data-caught={caught || undefined}
+      data-discovery={discovery ? '' : undefined}
+    >
       <div className="mv-top">
         <h1 className="mv-title">{TITLE}</h1>
-        {total > 0 && (
-          <p className="mv-chapter" aria-label={`第 ${chapter} 幕，共 ${total} 幕`}>
-            <span className="mv-chapter-num">{chapterLabel}</span>
+        {showChapter && (
+          <p className="mv-chapter">
+            <span className="mv-sr">
+              第 {chapter} 幕，共 {total} 幕
+            </span>
+            <span className="mv-chapter-num" aria-hidden="true">
+              {chapter}/{total}
+            </span>
             <span className="mv-ticks" aria-hidden="true">
               {Array.from({ length: total }, (_, i) => (
                 <i key={i} data-on={i < chapter || undefined} />
@@ -174,12 +254,23 @@ export function MissionView(props: MissionViewProps) {
             </span>
           </p>
         )}
-        <button type="button" className="mv-forge" onClick={onForge}>
-          造个世界
+        <button type="button" className="mv-forge" onClick={onForge} aria-label="一句话实时造个世界">
+          <span className="mv-forge-live" aria-hidden="true" />
+          <span>
+            <span className="mv-forge-prefix">一句话</span><span className="mv-forge-em">实时</span>造个世界
+          </span>
+          <span className="mv-forge-arrow" aria-hidden="true">
+            →
+          </span>
         </button>
       </div>
 
-      <figure className="mv-stage" style={stageStyle} aria-label={`${TITLE}：海岸天文台`}>
+      <figure
+        className="mv-stage"
+        style={stageStyle}
+        aria-label={discovery ? undefined : `${TITLE}：海岸天文台`}
+        aria-labelledby={discovery ? discoveryId : undefined}
+      >
         <div className="mv-art" aria-hidden="true">
           <img
             src={ART_SRC}
@@ -215,8 +306,9 @@ export function MissionView(props: MissionViewProps) {
           ))}
         </div>
 
-        {hotspot && (
+        {hotspot && !discovery && (
           <button
+            ref={hotspotRef}
             type="button"
             className="mv-hotspot"
             style={{ left: `${hotspot.x}%`, top: `${hotspot.y}%` }}
@@ -227,20 +319,51 @@ export function MissionView(props: MissionViewProps) {
             <span className="mv-hotspot-label">{hotspot.label}</span>
           </button>
         )}
+
+        {/* the real find — replaces the diorama in place */}
+        {discovery && (
+          <div className="mv-reveal" key={discovery.src}>
+            <img
+              className="mv-reveal-img"
+              src={discovery.src}
+              alt=""
+              width={1280}
+              height={853}
+              decoding="async"
+              draggable={false}
+            />
+            <figcaption className="mv-reveal-cap">
+              <strong className="mv-reveal-title" id={discoveryId}>
+                {discovery.title}
+              </strong>
+              <span className="mv-reveal-detail">{discovery.detail}</span>
+            </figcaption>
+          </div>
+        )}
       </figure>
 
       {/* elevation 2 — the live control area */}
       <section className="mv-deck" aria-labelledby={headlineId}>
-        <h2 className="mv-headline" id={headlineId}>
-          {headline}
-        </h2>
+        <div className="mv-deck-head">
+          <h2 className="mv-headline" id={headlineId}>
+            {headline}
+          </h2>
+          {onHint && mode !== 'start' && mode !== 'complete' && (
+            <button type="button" className="mv-hint" onClick={onHint}>
+              提示
+            </button>
+          )}
+        </div>
         {instruction && (
           <p className="mv-instruction" id={instructionId}>
             {instruction}
           </p>
         )}
 
-        <div className="mv-control">
+        <div
+          ref={controlRef}
+          className={hasConfirm ? 'mv-control mv-control--pair' : 'mv-control'}
+        >
           {isSlider ? (
             <>
               <div className="mv-slider-head">
@@ -264,13 +387,13 @@ export function MissionView(props: MissionViewProps) {
                 aria-describedby={instruction ? instructionId : undefined}
                 onChange={(e) => onValue(Number(e.currentTarget.value))}
               />
-              {actionLabel && mode !== 'tide' && (
+              {hasConfirm && (
                 <button type="button" className="mv-confirm" onClick={onAction}>
                   {actionLabel}
                 </button>
               )}
             </>
-          ) : hotspot ? null : (
+          ) : hotspot && !discovery ? null : (
             <button
               type="button"
               className="mv-action"
@@ -286,6 +409,13 @@ export function MissionView(props: MissionViewProps) {
         <p className="mv-feedback" role="status" aria-live="polite" aria-atomic="true">
           {feedback}
         </p>
+
+        {note && (
+          <details className="mv-note" open>
+            <summary className="mv-note-sum">笔记</summary>
+            <p className="mv-note-body">{note}</p>
+          </details>
+        )}
       </section>
     </main>
   );

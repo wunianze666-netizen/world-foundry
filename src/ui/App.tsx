@@ -5,7 +5,7 @@ import { Record, Tally } from './Record'
 import { RunStrip } from './RunStrip'
 import { SpecimenTray } from './SpecimenTray'
 import { Stage, type Display } from './Stage'
-import { activeVersion, currentRunEvents, downloadVersionHtml, isApproved } from './format'
+import { activeVersion, downloadVersionHtml, isApproved } from './format'
 import { useFoundry } from './useFoundry'
 import './styles.css'
 
@@ -17,9 +17,20 @@ function focusComposer() {
   document.getElementById(COMPOSER_INPUT_ID)?.focus()
 }
 
-export function App({ initialPrompt = '', onPlay }: { initialPrompt?: string; onPlay?(): void }) {
+interface AppProps {
+  initialPrompt?: string
+  missionPrompt?: string
+  focusOnOpen?: boolean
+  onPlay?(): void
+}
+
+export function App({ initialPrompt = '', missionPrompt, focusOnOpen, onPlay }: AppProps) {
   const foundry = useFoundry()
   const { project } = foundry
+
+  useEffect(() => {
+    if (focusOnOpen) document.getElementById(COMPOSER_INPUT_ID)?.focus({ preventScroll: true })
+  }, [focusOnOpen])
 
   const [prompt, setPrompt] = useState(initialPrompt)
   const [view, setView] = useState<View>(() =>
@@ -92,7 +103,7 @@ export function App({ initialPrompt = '', onPlay }: { initialPrompt?: string; on
   const retained = chosen === null && retainedDisplay !== null
 
   const running = project?.status === 'running'
-  const latestStage = project ? currentRunEvents(project.events).at(-1)?.stage ?? null : null
+  const latestStage = project?.nextStage ?? null
   const canRevise = Boolean(project) && !running
   const viewedExhibit = view.kind === 'exhibit' ? exhibits.find((exhibit) => exhibit.id === view.id) : undefined
 
@@ -266,6 +277,14 @@ export function App({ initialPrompt = '', onPlay }: { initialPrompt?: string; on
             </div>
           ) : null}
 
+          {missionPrompt && missionPrompt !== prompt ? (
+            <button type="button" className="btn btn--small btn--quiet" onClick={() => {
+              setPrompt(missionPrompt)
+              focusComposer()
+            }}>
+              用潮汐任务的描述
+            </button>
+          ) : null}
           <Composer
             value={prompt}
             onChange={setPrompt}

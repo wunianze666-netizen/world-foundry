@@ -3,3 +3,9 @@
   min-height: 100%;
   background: #091616;
 }
+
+.entry-loading {
+  margin: 0;
+  padding: 2rem;
+  color: #e6dac1;
+}

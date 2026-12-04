@@ -1,8 +1,18 @@
-﻿# World Foundry · 世界铸造台
+# World Foundry · 世界铸造台
 
 A one-line brief becomes a playable micro-world with a version history and executable feedback.
 
-[Open the hosted workshop](https://world-foundry.xingma-python-lab.workers.dev)
+[Play the illustrated tide mission](https://world-foundry.xingma-python-lab.workers.dev) · [Open the live workshop](https://world-foundry.xingma-python-lab.workers.dev/?view=forge)
+
+## Play or build
+
+The tide mission starts at the observatory. Lower the tide, inspect the tidal pool, align the telescope, retrieve the compass, and send the beacon signal. Its original atlas and compass art are prepared assets. Player actions control the water, beam, artwork reveal, and success state.
+
+Open the workshop to build a different scene from one sentence. A planning model writes a validated specification. A separate call turns it into a bounded scene recipe and the compiler produces a standalone HTML app. The verifier executes control traces and checks the compiled artifact. One repair can use the actual failing checks. The sandbox reports actual browser startup separately.
+
+The Worker uses signed anonymous access and D1 for prompts, run events, version history, and verified HTML. Visitors can reopen a world, generate another version, restore a passing version, and export its HTML. The hosted planner is Gemma and the construction model is Llama. The built-in mission runs using the shipped assets and game rules.
+
+The opening takes inspiration from the first interactive reveal in [Atoms’ BATHYS gallery entry](https://explore.atoms.dev/gallery). The build flow adapts the structured handoffs and executable feedback described in [MetaGPT](https://arxiv.org/abs/2308.00352).
 
 ## Implementation handoff
 

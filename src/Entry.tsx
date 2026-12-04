@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useReducer, useState } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useRef, useState } from 'react'
 import { MissionView } from './game/MissionView'
 import { getMissionView, missionReducer, newMission } from './game/mission'
 
@@ -14,7 +14,20 @@ export function Entry() {
   const [workshop, setWorkshop] = useState(inWorkshop)
   const [hasOpenedWorkshop, setHasOpenedWorkshop] = useState(inWorkshop)
   const [seed, setSeed] = useState('')
+  const wasWorkshop = useRef(workshop)
   const view = getMissionView(mission)
+  const compassFound = mission.stage === 'compass' && mission.compassRetrieved
+  const readyToAdvance = (mission.stage === 'tidepool' && mission.clueFound) || compassFound
+  const hotspot = view.hotspot
+    ? { ...view.hotspot, x: view.hotspot.x * 100, y: view.hotspot.y * 100 }
+    : undefined
+
+  useEffect(() => {
+    if (mission.stage === 'beacon') {
+      const compass = new Image()
+      compass.src = '/tide-compass.webp'
+    }
+  }, [mission.stage])
 
   useEffect(() => {
     function onHistory() {
@@ -25,6 +38,14 @@ export function Entry() {
     window.addEventListener('popstate', onHistory)
     return () => window.removeEventListener('popstate', onHistory)
   }, [])
+
+  useEffect(() => {
+    if (!workshop && wasWorkshop.current) {
+      document.querySelector<HTMLElement>('.mv :is(.mv-hotspot, .mv-slider, .mv-action)')
+        ?.focus({ preventScroll: true })
+    }
+    wasWorkshop.current = workshop
+  }, [workshop])
 
   function navigate(destination: boolean) {
     const url = new URL(window.location.href)
@@ -46,8 +67,16 @@ export function Entry() {
       {!workshop ? (
         <MissionView
           {...view}
-          readyToAdvance={(mission.stage === 'tidepool' && mission.clueFound) || (mission.stage === 'compass' && mission.compassRetrieved)}
-          hotspot={view.hotspot ? { ...view.hotspot, x: view.hotspot.x * 100, y: view.hotspot.y * 100 } : undefined}
+          readyToAdvance={readyToAdvance}
+          hotspot={hotspot}
+          discovery={compassFound ? {
+            src: '/tide-compass.webp',
+            title: '礁底的黄铜罗盘',
+            detail: '擦去水渍，盘上的刻度还能读清。',
+          } : undefined}
+          onHint={!hotspot && (view.mode === 'bearing' || view.mode === 'signal')
+            ? () => dispatch({ type: 'hint' })
+            : undefined}
           onValue={value => dispatch({ type: 'value', value })}
           onAction={() => dispatch({ type: 'action' })}
           onHotspot={() => dispatch({ type: 'hotspot' })}
@@ -56,8 +85,13 @@ export function Entry() {
       ) : null}
       {hasOpenedWorkshop ? (
         <div hidden={!workshop}>
-          <Suspense fallback={<p role="status">正在打开铸造台…</p>}>
-            <Workshop initialPrompt={seed} onPlay={() => navigate(false)} />
+          <Suspense fallback={<p className="entry-loading" role="status">正在打开铸造台…</p>}>
+            <Workshop
+              initialPrompt={seed}
+              focusOnOpen={workshop}
+              missionPrompt={view.mode === 'complete' ? MISSION_PROMPT : undefined}
+              onPlay={() => navigate(false)}
+            />
           </Suspense>
         </div>
       ) : null}
